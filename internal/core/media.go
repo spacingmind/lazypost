@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/spacingmind/lazypost/internal/db"
 	"github.com/spacingmind/lazypost/internal/domain"
+	"github.com/spacingmind/lazypost/internal/ssrf"
 
 	// Decoder registration for the image formats lazypost accepts.
 	_ "image/gif"
@@ -69,11 +71,29 @@ func (s *Engine) ImportMediaFromURL(ctx context.Context, rawURL string) (domain.
 	}
 	body, _, err := s.fetcher.Fetch(ctx, rawURL, s.cfg.MaxUploadBytes)
 	if err != nil {
-		return domain.Media{}, fmt.Errorf("fetch %s: %w", rawURL, err)
+		return domain.Media{}, importError(err)
 	}
 	defer func() { _ = body.Close() }()
 	name := path.Base(u.Path)
 	return s.storeMedia(ctx, body, name, rawURL)
+}
+
+// importError turns fetch failures into a validation error on "url" (the
+// caller's input is the problem), with fixed messages: raw dial/DNS errors can
+// name internal hosts and ports, so they are never echoed back.
+func importError(err error) error {
+	switch {
+	case errors.Is(err, ssrf.ErrBlocked):
+		return domain.NewValidationError("url", "this address is not allowed (private, loopback and internal addresses are blocked)")
+	case errors.Is(err, ssrf.ErrInvalidURL):
+		return domain.NewValidationError("url", "must be a public http(s) URL without credentials")
+	case errors.Is(err, ssrf.ErrTooManyRedirects):
+		return domain.NewValidationError("url", "too many redirects")
+	case errors.Is(err, ssrf.ErrBodyTooLarge):
+		return domain.NewValidationError("url", "the file is larger than the upload limit")
+	default:
+		return domain.NewValidationError("url", "the file could not be downloaded from that URL")
+	}
 }
 
 // GetMedia returns the stored metadata of one media item.
@@ -106,6 +126,9 @@ func (s *Engine) storeMedia(ctx context.Context, r io.Reader, filename, sourceUR
 	lr := io.LimitReader(r, s.cfg.MaxUploadBytes+1)
 	data, err := io.ReadAll(lr)
 	if err != nil {
+		if errors.Is(err, ssrf.ErrBodyTooLarge) {
+			return domain.Media{}, importError(err)
+		}
 		return domain.Media{}, fmt.Errorf("read upload: %w", err)
 	}
 	if int64(len(data)) > s.cfg.MaxUploadBytes {

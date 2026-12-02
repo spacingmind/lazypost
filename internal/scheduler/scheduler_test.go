@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -537,8 +538,11 @@ func TestStaleLeaseRecovery(t *testing.T) {
 		t.Fatalf("post.failed events = %d", e.sink.count(domain.EventPostFailed))
 	}
 
-	// With resumable state the target continues from where it stopped.
-	p2 := e.post("resumable", 0, nil, x)
+	// Instagram with resumable container state continues from where it stopped
+	// (Meta rejects publishing the same container twice, so it cannot duplicate).
+	ig := e.channel(domain.NetworkInstagram, "ig-resume")
+	m := e.image()
+	p2 := e.post("resumable", 0, []int64{m.ID}, ig)
 	e.clk.Advance(time.Second)
 	c2, err := e.store.ClaimDueTargets(e.ctx, e.clk.Now(), "dead-worker", 5)
 	if err != nil || len(c2) != 1 {
@@ -554,10 +558,154 @@ func TestStaleLeaseRecovery(t *testing.T) {
 	e.tick(s)
 	got2 := e.get(p2.ID)
 	if got2.Status != domain.PostPublished || e.pub.count() != 1 {
-		t.Fatalf("resumable target must publish: %s calls=%d", got2.Status, e.pub.count())
+		t.Fatalf("resumable instagram target must publish: %s calls=%d", got2.Status, e.pub.count())
 	}
 	if string(e.pub.reqs[0].State) != `{"container":"c1"}` {
 		t.Fatalf("state not passed to the publisher: %q", e.pub.reqs[0].State)
+	}
+}
+
+// stale claims a fresh target with the given publish_state, abandons it and
+// advances past the lease.
+func (e *env) staleTarget(ch domain.Channel, state string, mediaIDs []int64) domain.Post {
+	e.t.Helper()
+	p := e.post("stale "+ch.ExternalID, 0, mediaIDs, ch)
+	e.clk.Advance(time.Second)
+	c, err := e.store.ClaimDueTargets(e.ctx, e.clk.Now(), "dead-worker", 5)
+	if err != nil || len(c) != 1 {
+		e.t.Fatalf("claim: %v %v", c, err)
+	}
+	if state != "" {
+		if _, _, err := e.store.RetryTarget(e.ctx, c[0].TargetID, e.clk.Now(), e.clk.Now(), "x", state); err != nil {
+			e.t.Fatal(err)
+		}
+		if _, err := e.store.ClaimDueTargets(e.ctx, e.clk.Now(), "dead-worker", 5); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	e.clk.Advance(11 * time.Minute)
+	return p
+}
+
+// TestStaleLeaseNeverResendsXOrFacebookWithState: for X and Facebook the saved
+// state only lists uploaded media; it cannot tell whether the final post call
+// succeeded, so an abandoned target must fail loudly instead of re-sending.
+func TestStaleLeaseNeverResendsXOrFacebookWithState(t *testing.T) {
+	e := newEnv(t)
+	x := e.channel(domain.NetworkX, "x-state")
+	fb := e.channel(domain.NetworkFacebookPage, "fb-state")
+	px := e.staleTarget(x, `{"media_ids":["m1"]}`, nil)
+	pf := e.staleTarget(fb, `{"photo_ids":["p1","p2"]}`, nil)
+	e.tick(e.scheduler(e.pub, nil))
+	for _, p := range []domain.Post{px, pf} {
+		got := e.get(p.ID)
+		if got.Status != domain.PostFailed || !strings.Contains(got.Targets[0].LastError, "interrupted") {
+			t.Fatalf("post %d must fail loudly: %s %+v", p.ID, got.Status, got.Targets[0])
+		}
+	}
+	if e.pub.count() != 0 {
+		t.Fatalf("an abandoned X/Facebook target must never be re-sent, publisher called %d times", e.pub.count())
+	}
+}
+
+// TestStaleLeaseRespectsAttemptBudget: a crash-looping resumable target cannot
+// be resumed forever.
+func TestStaleLeaseRespectsAttemptBudget(t *testing.T) {
+	e := newEnv(t)
+	ig := e.channel(domain.NetworkInstagram, "ig-budget")
+	m := e.image()
+	p := e.staleTarget(ig, `{"container":"c1"}`, []int64{m.ID})
+	// claim happened twice above (attempts = 2); with MaxAttempts 2 nothing is left.
+	e.tick(e.scheduler(e.pub, func(o *Options) { o.MaxAttempts = 2 }))
+	got := e.get(p.ID)
+	if got.Status != domain.PostFailed || e.pub.count() != 0 {
+		t.Fatalf("exhausted budget must fail, not resume: %s calls=%d", got.Status, e.pub.count())
+	}
+}
+
+// TestConcurrentTokenRefreshIsSerialized: two workers publishing to the same X
+// channel at the same moment must not both spend the rotating refresh token.
+func TestConcurrentTokenRefreshIsSerialized(t *testing.T) {
+	e := newEnv(t)
+	x := e.channel(domain.NetworkX, "x-concurrent")
+	exp := e.clk.Now().Add(time.Minute) // inside the refresh skew
+	acc, _ := e.box.SealString("old-access", "channel-token")
+	ref, _ := e.box.SealString("old-refresh", "channel-refresh")
+	if err := e.store.SaveChannelTokens(e.ctx, x.ID, acc, ref, &exp); err != nil {
+		t.Fatal(err)
+	}
+	p1 := e.post("first", 0, nil, x)
+	p2 := e.post("second", 0, nil, x)
+	newExp := e.clk.Now().Add(2 * time.Hour)
+	var spent atomic.Int32
+	rp := &refresherPub{refreshFn: func(old networks.Tokens) (networks.Tokens, error) {
+		time.Sleep(50 * time.Millisecond) // make overlap certain
+		if old.Refresh != "old-refresh" || spent.Add(1) > 1 {
+			return networks.Tokens{}, &networks.Error{Kind: networks.KindAuthRevoked, Msg: "invalid_grant: refresh token already used"}
+		}
+		return networks.Tokens{Access: "new-access", Refresh: "new-refresh", ExpiresAt: &newExp}, nil
+	}}
+	rp.fn = func(_ int, req networks.PublishRequest) (networks.PublishResult, error) {
+		if req.Tokens.Access != "new-access" {
+			t.Errorf("published with %q", req.Tokens.Access)
+		}
+		return networks.PublishResult{ExternalID: "ok-" + req.Text}, nil
+	}
+	e.clk.Advance(time.Second)
+	e.tick(e.scheduler(rp, func(o *Options) { o.Workers = 4 }))
+	if rp.refreshCalls.Load() != 1 {
+		t.Fatalf("the refresh token must be spent exactly once, refresh calls = %d", rp.refreshCalls.Load())
+	}
+	for _, p := range []domain.Post{p1, p2} {
+		if got := e.get(p.ID); got.Status != domain.PostPublished {
+			t.Fatalf("post %d: %s", p.ID, got.Status)
+		}
+	}
+	if ch, _ := e.store.GetChannel(e.ctx, x.ID); ch.Status != domain.ChannelConnected {
+		t.Fatalf("a concurrent refresh must not flip the channel to %s", ch.Status)
+	}
+}
+
+// TestReadErrorClassification: only a missing row is permanent; a busy or
+// failing database is retried.
+func TestReadErrorClassification(t *testing.T) {
+	if pe := readError("post", fmt.Errorf("get post: %w", domain.ErrNotFound)); pe.Kind != networks.KindPermanent {
+		t.Fatalf("not found must be permanent, got %s", pe.Kind)
+	}
+	if pe := readError("channel", errors.New("database is locked (SQLITE_BUSY)")); pe.Kind != networks.KindTransient || !pe.Retryable() {
+		t.Fatalf("a database error must be transient, got %s", pe.Kind)
+	}
+}
+
+// TestManualRetryGetsFreshBudget: retrying a target that exhausted its attempts
+// resets the budget instead of failing again on the first transient error.
+func TestManualRetryGetsFreshBudget(t *testing.T) {
+	e := newEnv(t)
+	x := e.channel(domain.NetworkX, "x-budget")
+	p := e.post("flaky", 0, nil, x)
+	e.pub.fn = func(int, networks.PublishRequest) (networks.PublishResult, error) {
+		return networks.PublishResult{}, &networks.Error{Kind: networks.KindTransient, Msg: "down"}
+	}
+	s := e.scheduler(e.pub, func(o *Options) { o.MaxAttempts = 2 })
+	for i := 0; i < 4; i++ {
+		e.clk.Advance(2 * time.Hour)
+		e.tick(s)
+	}
+	if got := e.get(p.ID); got.Status != domain.PostFailed || targetOf(got, x.ID).Attempts != 2 {
+		t.Fatalf("setup: %s %+v", got.Status, targetOf(got, x.ID))
+	}
+	if _, err := e.eng.RetryFailedTargets(e.ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tg := targetOf(e.get(p.ID), x.ID); tg.Attempts != 0 {
+		t.Fatalf("a manual retry must reset the attempt counter, got %d", tg.Attempts)
+	}
+	calls := e.pub.count()
+	e.clk.Advance(time.Minute)
+	e.tick(s) // fails transiently once: must be scheduled again, not failed for good
+	got := e.get(p.ID)
+	if e.pub.count() != calls+1 || got.Status != domain.PostScheduled {
+		t.Fatalf("one transient error after a manual retry must schedule another attempt: %s calls %d->%d", got.Status, calls, e.pub.count())
 	}
 }
 

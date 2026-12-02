@@ -56,6 +56,9 @@ func TestSSRFBlocksPrivateRanges(t *testing.T) {
 		"http://[ff02::1]:9/",          // IPv6 multicast
 		"http://[64:ff9b::7f00:1]:9/",  // NAT64 -> 127.0.0.1
 		"http://[64:ff9b::a00:1]:9/",   // NAT64 -> 10.0.0.1
+		"http://[fec0::1]:9/",          // deprecated site-local
+		"http://[64:ff9b:1::1]:9/",     // local-use NAT64 (RFC 8215)
+		"http://[100::1]:9/",           // discard-only prefix
 		"http://[2002:7f00:1::]:9/",    // 6to4 -> 127.0.0.1
 		"http://[2002:c0a8:101::]:9/",  // 6to4 -> 192.168.1.1
 		"http://localhost:9/",          // resolves to loopback

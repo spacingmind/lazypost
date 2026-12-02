@@ -408,3 +408,59 @@ func TestTemplatesEscapeUserContent(t *testing.T) {
 		}
 	}
 }
+
+// inputValue extracts the value attribute of the named text input.
+func inputValue(t *testing.T, html, name string) string {
+	t.Helper()
+	marker := `name="` + name + `" value="`
+	i := strings.Index(html, marker)
+	if i < 0 {
+		t.Fatalf("no input %q in the page", name)
+	}
+	rest := html[i+len(marker):]
+	return rest[:strings.Index(rest, `"`)]
+}
+
+// TestQueueEditorIsPrefilledAndSaveRoundTrips: opening the channel page shows
+// the stored slots in the editor, so saving after changing one day keeps the
+// others (an empty editor used to wipe the whole queue on save).
+func TestQueueEditorIsPrefilledAndSaveRoundTrips(t *testing.T) {
+	srv, env := newRealServer(t, nil)
+	ch := seedChannel(t, env, "Alpha", domain.NetworkX, domain.ChannelConnected, "UTC", nil)
+	id := strconv.FormatInt(ch.ID, 10)
+	if resp, _ := postForm(t, srv, "/channels/"+id+"/queue", url.Values{
+		"slot_mon": {"09:00, 15:00"}, "slot_tue": {"09:00, 15:00"}, "slot_fri": {"12:30"},
+	}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("setup: %d", resp.StatusCode)
+	}
+
+	_, page := getFollow(t, srv, "/channels/"+id)
+	for key, want := range map[string]string{"mon": "09:00, 15:00", "tue": "09:00, 15:00", "fri": "12:30", "sat": ""} {
+		if got := inputValue(t, page, "slot_"+key); got != want {
+			t.Errorf("slot_%s is prefilled with %q, want %q", key, got, want)
+		}
+	}
+
+	// Submit the page as the browser would after adding only a Saturday slot.
+	form := url.Values{}
+	for _, key := range []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"} {
+		form.Set("slot_"+key, inputValue(t, page, "slot_"+key))
+	}
+	form.Set("slot_sat", "10:00")
+	if resp, _ := postForm(t, srv, "/channels/"+id+"/queue", form); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d", resp.StatusCode)
+	}
+	slots, err := env.Service.GetQueue(context.Background(), ch.ID)
+	if err != nil || len(slots) != 6 { // mon x2, tue x2, fri, sat
+		t.Fatalf("saving from the prefilled editor must keep the other days: %+v %v", slots, err)
+	}
+
+	// A failed timezone change re-renders the page with the queue still prefilled.
+	resp, bad := postForm(t, srv, "/channels/"+id+"/timezone", url.Values{"timezone": {"Mars/Olympus"}})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid timezone: %d", resp.StatusCode)
+	}
+	if got := inputValue(t, bad, "slot_fri"); got != "12:30" {
+		t.Fatalf("the error page must keep the queue editor prefilled, got %q", got)
+	}
+}

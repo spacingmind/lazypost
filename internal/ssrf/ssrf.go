@@ -469,8 +469,14 @@ func isBlockedIP(ip net.IP, allowPrivate bool) bool {
 		return true // fc00::/7 unique local
 	case ip16[0] == 0xfe && ip16[1]&0xc0 == 0x80:
 		return true // fe80::/10 link-local
+	case ip16[0] == 0xfe && ip16[1]&0xc0 == 0xc0:
+		return true // fec0::/10 deprecated site-local
 	case ip16[0] == 0xff:
 		return true // ff00::/8 multicast
+	case ip16[0] == 0x00 && ip16[1] == 0x64 && ip16[2] == 0xff && ip16[3] == 0x9b && ip16[4] == 0x00 && ip16[5] == 0x01:
+		return true // 64:ff9b:1::/48 local-use NAT64 (RFC 8215): not a public destination
+	case ip16[0] == 0x01 && ip16[1] == 0x00 && isZeroBytes(ip16[2:8]):
+		return true // 100::/64 discard-only
 	case ip16[0] == 0x20 && ip16[1] == 0x01 && ip16[2] == 0x0d && ip16[3] == 0xb8:
 		return true // 2001:db8::/32 documentation
 	}

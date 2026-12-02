@@ -211,15 +211,16 @@ func (c *Client) listAccounts(ctx context.Context, userToken string) ([]networks
 	return accounts, nil
 }
 
-// sameHostURL validates that raw is an http(s) URL on the configured Graph
-// host and returns it unchanged.
+// sameHostURL validates that raw is on the configured Graph host with the SAME
+// scheme (a paging link that downgrades https to http would carry the access
+// token and appsecret_proof in clear text) and returns it unchanged.
 func (c *Client) sameHostURL(raw string) (string, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", false
 	}
 	base, err := url.Parse(c.graphBaseURL)
-	if err != nil || u.Host != base.Host {
+	if err != nil || u.Host != base.Host || !strings.EqualFold(u.Scheme, base.Scheme) {
 		return "", false
 	}
 	return u.String(), true

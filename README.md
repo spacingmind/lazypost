@@ -7,7 +7,7 @@ Lightweight, self-hosted social media scheduler for AI agents and the people beh
 - **Write once, adapt per channel**, attach images, publish now, schedule, or drop into a channel queue.
 - **Starts with X and Meta** (Facebook Pages, Instagram professional accounts). More networks later.
 
-> Status: v0.1 in development. Server, scheduler, REST API, MCP, X/Meta clients, webhooks and login are working; the channel/composer/calendar pages are being finished. See [`docs/SPEC.md`](docs/SPEC.md) for scope and [`docs/plans/v0.1.md`](docs/plans/v0.1.md) for the rollout.
+> Status: v0.1. The web UI (channels, composer, posts, calendar, settings), REST API, MCP server, scheduler, X/Meta clients, webhooks and login are working. See [`docs/SPEC.md`](docs/SPEC.md) for scope and [`docs/plans/v0.1.md`](docs/plans/v0.1.md) for the rollout.
 
 ## Quick start (binary)
 
@@ -104,7 +104,7 @@ The server and every administrative command live in the same binary:
 | `lazypost migrate` | Apply all pending embedded SQLite migrations and exit. |
 | `lazypost admin set-password` | Set the admin password (reads `LAZYPOST_ADMIN_PASSWORD` or prompts without echo). |
 | `lazypost token create <name>` | Create an API token (`lzp_...`); the plaintext is shown once. |
-| `lazypost token list` | List API tokens (id, name, last used, created; never the secret). |
+| `lazypost token list` | List API tokens (id, name, prefix, active/revoked, last used; never the secret). |
 | `lazypost token revoke <id>` | Revoke an API token by id. |
 | `lazypost healthcheck` | Issue an HTTP GET to `http://127.0.0.1:8080/healthz`; exit 0 when healthy, 1 otherwise. Used by the Docker and Compose healthchecks. |
 | `lazypost version` | Print the version. |

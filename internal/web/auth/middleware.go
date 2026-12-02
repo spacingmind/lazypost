@@ -107,6 +107,11 @@ func (s *Service) RequireSession(next http.Handler) http.Handler {
 		if token != "" {
 			sess, err := s.Lookup(r.Context(), token)
 			if err == nil {
+				if sess.Refreshed {
+					// The server-side expiry slid forward: slide the browser
+					// cookie with it, or it would die 12h after login regardless.
+					http.SetCookie(w, newSessionCookie(s.cfg, token))
+				}
 				next.ServeHTTP(w, r.WithContext(withSession(r.Context(), sess)))
 				return
 			}
@@ -149,7 +154,20 @@ func (s *Service) CSRF(next http.Handler) http.Handler {
 		}
 		token := r.Header.Get("X-CSRF-Token")
 		if token == "" {
-			token = r.FormValue("csrf_token")
+			// Reading the form field means parsing the body: bound it first,
+			// or a multipart POST without the header could stream gigabytes
+			// into memory and temp files before any handler's own limit applies.
+			r.Body = http.MaxBytesReader(w, r.Body, s.csrfBodyLimit())
+			if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) { //nolint:gosec // r.Body is bounded by MaxBytesReader just above (see TestCSRFBoundsBodyWithoutHeader)
+				var tooBig *http.MaxBytesError
+				if errors.As(err, &tooBig) {
+					http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+					return
+				}
+				http.Error(w, "invalid form", http.StatusBadRequest)
+				return
+			}
+			token = r.PostFormValue("csrf_token") // body only, never the URL query
 		}
 		if token == "" || !lazypostcrypto.Equal(token, sess.CSRFToken) {
 			http.Error(w, "invalid csrf token", http.StatusForbidden)
@@ -157,6 +175,16 @@ func (s *Service) CSRF(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// csrfBodyLimit is the most a CSRF-checked request may send without the
+// X-CSRF-Token header: the upload limit plus room for the multipart framing.
+func (s *Service) csrfBodyLimit() int64 {
+	const overhead = 1 << 20
+	if s.cfg != nil && s.cfg.MaxUploadBytes > 0 {
+		return s.cfg.MaxUploadBytes + overhead
+	}
+	return 10<<20 + overhead
 }
 
 func isUnsafeMethod(method string) bool {

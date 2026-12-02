@@ -97,6 +97,11 @@ type Scheduler struct {
 	sem chan struct{}
 	wg  sync.WaitGroup
 
+	// refreshLocks serializes token refreshes per channel: X rotates refresh
+	// tokens, so two workers refreshing the same channel at once would make
+	// the second one fail with invalid_grant.
+	refreshLocks sync.Map // channel id -> *sync.Mutex
+
 	lastPrune time.Time
 }
 
@@ -156,7 +161,7 @@ func (s *Scheduler) dispatch(ctx context.Context) (int, error) {
 	now := s.opts.Now().UTC()
 	dbctx := context.WithoutCancel(ctx)
 
-	stale, err := s.store.RecoverStaleTargets(dbctx, now, s.opts.LeaseTTL)
+	stale, err := s.store.RecoverStaleTargets(dbctx, now, s.opts.LeaseTTL, s.opts.MaxAttempts)
 	if err != nil {
 		return 0, fmt.Errorf("recover stale targets: %w", err)
 	}
@@ -220,10 +225,10 @@ func (s *Scheduler) attempt(ctx context.Context, c db.ClaimedTarget) (ch domain.
 		err  error
 	)
 	if ch, err = s.store.GetChannel(ctx, c.ChannelID); err != nil {
-		return ch, res, &networks.Error{Kind: networks.KindPermanent, Msg: "channel no longer exists", Err: err}
+		return ch, res, readError("channel", err)
 	}
 	if post, err = s.store.PostByID(ctx, c.PostID); err != nil {
-		return ch, res, &networks.Error{Kind: networks.KindPermanent, Msg: "post no longer exists", Err: err}
+		return ch, res, readError("post", err)
 	}
 	if ch.Status != domain.ChannelConnected {
 		return ch, res, &networks.Error{
@@ -280,6 +285,15 @@ func (s *Scheduler) attempt(ctx context.Context, c db.ClaimedTarget) (ch domain.
 	return ch, networks.PublishResult{}, pe
 }
 
+// readError classifies a failed database read: a missing row is permanent, any
+// other error (busy database, timeout) is transient and retried.
+func readError(what string, err error) *networks.Error {
+	if errors.Is(err, domain.ErrNotFound) {
+		return &networks.Error{Kind: networks.KindPermanent, Msg: what + " no longer exists", Err: err}
+	}
+	return &networks.Error{Kind: networks.KindTransient, Msg: "temporary database error while loading the " + what, Err: err}
+}
+
 func (s *Scheduler) loadTokens(ctx context.Context, ch domain.Channel) (networks.Tokens, *networks.Error) {
 	accessEnc, refreshEnc, exp, err := s.store.ChannelTokens(ctx, ch.ID)
 	if err != nil {
@@ -311,6 +325,15 @@ func (s *Scheduler) refreshIfNeeded(ctx context.Context, pub networks.Publisher,
 }
 
 func (s *Scheduler) refresh(ctx context.Context, rf networks.TokenRefresher, ch domain.Channel, old networks.Tokens) (networks.Tokens, *networks.Error) {
+	lock, _ := s.refreshLocks.LoadOrStore(ch.ID, &sync.Mutex{})
+	mu := lock.(*sync.Mutex) //nolint:errcheck,forcetypeassert // only *sync.Mutex values are ever stored
+	mu.Lock()
+	defer mu.Unlock()
+	// Another worker may have refreshed while we waited for the lock: use its
+	// tokens instead of spending (and invalidating) the rotated refresh token.
+	if cur, nerr := s.loadTokens(ctx, ch); nerr == nil && cur.Access != "" && cur.Access != old.Access {
+		return cur, nil
+	}
 	nt, err := rf.RefreshTokens(ctx, old)
 	if err != nil {
 		return old, networks.AsError(err)

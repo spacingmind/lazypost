@@ -56,7 +56,10 @@ func NextSlot(slots []domain.QueueSlot, loc *time.Location, after time.Time, tak
 	}
 
 	a := after.In(loc)
-	day := time.Date(a.Year(), a.Month(), a.Day(), 0, 0, 0, 0, loc)
+	// Anchor at noon: some zones (America/Havana, America/Santiago, ...) skip
+	// local midnight on the DST day, and midnight + AddDate(1 day) would then
+	// land on the same date again, repeating one weekday and skipping the next.
+	day := time.Date(a.Year(), a.Month(), a.Day(), 12, 0, 0, 0, loc)
 	for i := 0; i <= maxDays; i++ {
 		d := day.AddDate(0, 0, i) // wall-clock day arithmetic, DST-safe
 		for _, st := range byDay[int(d.Weekday())] {
@@ -92,20 +95,28 @@ func parseTimeOfDay(s string) (hh, mm int, ok bool) {
 	return hh, mm, true
 }
 
-// wallClock resolves the requested wall time on the date of `day` (midnight
-// local) in day's location, applying the DST rules from the package comment.
+// sameDate reports whether t falls on the calendar date of day in loc.
+func sameDate(t, day time.Time, loc *time.Location) bool {
+	ty, tm, td := t.In(loc).Date()
+	dy, dm, dd := day.In(loc).Date()
+	return ty == dy && tm == dm && td == dd
+}
+
+// wallClock resolves the requested wall time on the date of `day` in day's
+// location, applying the DST rules from the package comment.
 func wallClock(day time.Time, hh, mm int) time.Time {
 	loc := day.Location()
 	want := hh*60 + mm
 	t := time.Date(day.Year(), day.Month(), day.Day(), hh, mm, 0, 0, loc)
-	if wallMinute(t.In(loc)) != want {
+	if wallMinute(t.In(loc)) != want || !sameDate(t, day, loc) {
 		// Nonexistent wall time (spring forward). time.Date normalises a gap
-		// time by reinterpreting it with the post-transition offset, which
-		// lands before the gap; step forward minute by minute (bounded by 3h)
-		// to the first valid instant whose wall clock is at or past the
-		// requested slot time — for a slot inside the gap that is exactly the
-		// gap end.
-		for i := 0; i < 3*60 && wallMinute(t.In(loc)) < want; i++ {
+		// time by reinterpreting it with the other offset, which lands before
+		// the gap: earlier the same day, or even on the previous date when the
+		// gap starts at midnight. Step forward minute by minute (bounded by 3h)
+		// to the first valid instant on the requested date whose wall clock is
+		// at or past the requested slot time; for a slot inside the gap that is
+		// exactly the gap end.
+		for i := 0; i < 3*60 && (!sameDate(t, day, loc) || wallMinute(t.In(loc)) < want); i++ {
 			t = t.Add(time.Minute)
 		}
 		return t

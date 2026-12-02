@@ -32,14 +32,10 @@ func (s *Engine) CreateWebhook(ctx context.Context, in CreateWebhookInput) (doma
 		}
 	}
 	events := "*"
-	if len(in.Events) > 0 {
-		for _, ev := range in.Events {
-			if !knownEvent(ev) {
-				fields["events"] = "unknown event " + ev + " (want one of " + strings.Join(domain.AllEvents, ", ") + ")"
-				break
-			}
-		}
-		events = strings.Join(in.Events, ",")
+	if msg, joined := normalizeEvents(in.Events); msg != "" {
+		fields["events"] = msg
+	} else {
+		events = joined
 	}
 	if err := validationErr(fields); err != nil {
 		return domain.Webhook{}, "", err
@@ -77,14 +73,10 @@ func (s *Engine) UpdateWebhook(ctx context.Context, id int64, rawURL string, eve
 		}
 	}
 	eventsStr := "*"
-	if len(events) > 0 {
-		for _, ev := range events {
-			if !knownEvent(ev) {
-				fields["events"] = "unknown event " + ev
-				break
-			}
-		}
-		eventsStr = strings.Join(events, ",")
+	if msg, joined := normalizeEvents(events); msg != "" {
+		fields["events"] = msg
+	} else {
+		eventsStr = joined
 	}
 	if err := validationErr(fields); err != nil {
 		return domain.Webhook{}, err
@@ -94,6 +86,25 @@ func (s *Engine) UpdateWebhook(ctx context.Context, id int64, rawURL string, eve
 
 func (s *Engine) DeleteWebhook(ctx context.Context, id int64) error {
 	return s.store.DeleteWebhook(ctx, id)
+}
+
+// normalizeEvents validates an event filter and returns its stored form.
+// Empty or exactly ["*"] means all events (stored as "*", which is also how a
+// stored webhook is read back, so a read-modify-write round-trips); "*" cannot
+// be mixed with named events.
+func normalizeEvents(events []string) (errMsg, stored string) {
+	if len(events) == 0 || (len(events) == 1 && events[0] == "*") {
+		return "", "*"
+	}
+	for _, ev := range events {
+		if ev == "*" {
+			return `"*" (all events) cannot be combined with named events`, ""
+		}
+		if !knownEvent(ev) {
+			return "unknown event " + ev + " (want one of " + strings.Join(domain.AllEvents, ", ") + ")", ""
+		}
+	}
+	return "", strings.Join(events, ",")
 }
 
 func knownEvent(ev string) bool {

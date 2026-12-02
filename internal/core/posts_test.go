@@ -362,8 +362,8 @@ func TestRetryFailedTargets(t *testing.T) {
 		if tg.Status != domain.TargetScheduled {
 			t.Fatalf("target not requeued: %+v", tg)
 		}
-		if tg.Attempts != 3 || tg.LastError != "duplicate content" {
-			t.Fatalf("retry must keep attempts and last_error: %+v", tg)
+		if tg.Attempts != 0 || tg.LastError != "duplicate content" {
+			t.Fatalf("a manual retry resets the attempt budget and keeps last_error: %+v", tg)
 		}
 		if tg.NextAttemptAt == nil || !tg.NextAttemptAt.Equal(fixedNow) {
 			t.Fatalf("next_attempt_at: %+v", tg.NextAttemptAt)

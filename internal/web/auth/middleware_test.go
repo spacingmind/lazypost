@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testPassword = "a-long-enough-password"
@@ -219,5 +220,113 @@ func TestSafeRedirectAndCookieFlags(t *testing.T) {
 	c = newSessionCookie(e.cfg, "tok")
 	if c.Name != SecureSessionCookieName || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 		t.Fatalf("https cookie flags: %+v", c)
+	}
+}
+
+// countingBody is a valid multipart body whose single file part is n bytes
+// long; it records how many bytes the server consumed.
+type countingBody struct {
+	prefix []byte
+	suffix []byte
+	n      int64 // file bytes
+	pos    int64 // bytes served so far
+}
+
+func newCountingBody(n int64) *countingBody {
+	return &countingBody{
+		prefix: []byte("--xxxx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"),
+		suffix: []byte("\r\n--xxxx--\r\n"),
+		n:      n,
+	}
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	total := int64(len(b.prefix)) + b.n + int64(len(b.suffix))
+	if b.pos >= total {
+		return 0, io.EOF
+	}
+	k := 0
+	for k < len(p) && b.pos < total {
+		switch {
+		case b.pos < int64(len(b.prefix)):
+			p[k] = b.prefix[b.pos]
+		case b.pos < int64(len(b.prefix))+b.n:
+			p[k] = 'x'
+		default:
+			p[k] = b.suffix[b.pos-int64(len(b.prefix))-b.n]
+		}
+		k++
+		b.pos++
+	}
+	return k, nil
+}
+
+// TestCSRFBoundsBodyWithoutHeader: a multipart POST without X-CSRF-Token must
+// not make the middleware buffer an unbounded body (RAM and temp files).
+func TestCSRFBoundsBodyWithoutHeader(t *testing.T) {
+	e := newTestEnv(t)
+	e.cfg.MaxUploadBytes = 1 << 20 // 1 MiB limit (+1 MiB framing allowance)
+	token, _ := e.login(t)
+	called := false
+	h := e.svc.RequireSession(e.svc.CSRF(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })))
+
+	body := newCountingBody(64 << 20)
+	req := httptest.NewRequest(http.MethodPost, "/compose/media", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=xxxx")
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if called {
+		t.Fatal("an oversized request without a CSRF token must never reach the handler")
+	}
+	if rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusForbidden && rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if body.pos > 3<<20 {
+		t.Fatalf("the middleware consumed %d MiB of a 64 MiB body; it must stop at the limit", body.pos>>20)
+	}
+}
+
+// TestCSRFIgnoresTokenInURLQuery: only the body (or header) carries the token.
+func TestCSRFIgnoresTokenInURLQuery(t *testing.T) {
+	e := newTestEnv(t)
+	token, sess := e.login(t)
+	h := e.svc.RequireSession(e.svc.CSRF(okHandler()))
+	req := httptest.NewRequest(http.MethodPost, "/logout?csrf_token="+url.QueryEscape(sess.CSRFToken), strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a token in the URL must not be accepted, got %d", rec.Code)
+	}
+}
+
+// TestSlidingSessionRefreshesCookie: when the server-side expiry slides, the
+// browser cookie is re-issued with a full Max-Age; inside the refresh interval
+// it is not re-sent.
+func TestSlidingSessionRefreshesCookie(t *testing.T) {
+	e := newTestEnv(t)
+	token, _ := e.login(t)
+	h := e.svc.RequireSession(okHandler())
+	hit := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/posts", nil)
+		req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if cs := hit().Result().Cookies(); len(cs) != 0 {
+		t.Fatalf("no cookie refresh expected right after login, got %+v", cs)
+	}
+	e.clk.Advance(2 * time.Minute)
+	cs := hit().Result().Cookies()
+	if len(cs) != 1 || cs[0].Name != SessionCookieName || cs[0].Value != token || cs[0].MaxAge != sessionCookieMaxAge || !cs[0].HttpOnly {
+		t.Fatalf("cookie must be re-issued with a fresh Max-Age: %+v", cs)
+	}
+	e.clk.Advance(10 * time.Second)
+	if cs := hit().Result().Cookies(); len(cs) != 0 {
+		t.Fatalf("no refresh inside the minimum interval, got %+v", cs)
 	}
 }

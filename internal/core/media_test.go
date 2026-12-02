@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spacingmind/lazypost/internal/domain"
+	"github.com/spacingmind/lazypost/internal/ssrf"
 )
 
 func TestUploadMediaStoresAndDedupes(t *testing.T) {
@@ -148,4 +150,31 @@ func TestImportMediaFromURL(t *testing.T) {
 		t.Fatalf("ssrf rejection: %v", err)
 	}
 	e.URLValidator = nil
+}
+
+// TestImportMediaFetchErrorsAreValidationErrors: SSRF blocks, redirect limits
+// and size limits are the caller's problem (422), not a 500, and raw network
+// errors are never echoed back (they can name internal hosts).
+func TestImportMediaFetchErrorsAreValidationErrors(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]error{
+		"blocked":   fmt.Errorf("ssrf: fetch: %w", fmt.Errorf("%w: 10.0.0.5 resolves to 10.0.0.5", ssrf.ErrBlocked)),
+		"redirects": fmt.Errorf("ssrf: fetch: %w", ssrf.ErrTooManyRedirects),
+		"too large": ssrf.ErrBodyTooLarge,
+		"invalid":   fmt.Errorf("%w: userinfo is not allowed", ssrf.ErrInvalidURL),
+		"network":   errors.New(`ssrf: fetch: Get "http://203.0.113.9:6379/x": dial tcp 203.0.113.9:6379: connect: connection refused`),
+	}
+	for name, fetchErr := range cases {
+		e, _, _, f := newEngine(t)
+		f.err = fetchErr
+		_, err := e.ImportMediaFromURL(ctx, "https://example.com/a.png")
+		var ve *domain.ValidationError
+		if !errors.As(err, &ve) || ve.Fields["url"] == "" {
+			t.Errorf("%s: want a validation error on url, got %v", name, err)
+			continue
+		}
+		if strings.Contains(ve.Fields["url"], "203.0.113.9") || strings.Contains(ve.Fields["url"], "6379") || strings.Contains(ve.Fields["url"], "10.0.0.5") {
+			t.Errorf("%s: internal details leaked: %q", name, ve.Fields["url"])
+		}
+	}
 }
