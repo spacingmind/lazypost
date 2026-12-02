@@ -82,6 +82,7 @@ func (c *Client) requestShortToken(ctx context.Context, code, redirectURI string
 func (c *Client) exchangeLongLived(ctx context.Context, short string) (string, int64, error) {
 	params := url.Values{}
 	params.Set("grant_type", "th_exchange_token")
+	params.Set("client_secret", c.appSecret)
 	params.Set("access_token", short)
 	u := c.tokenURL("/access_token") + "?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -89,7 +90,7 @@ func (c *Client) exchangeLongLived(ctx context.Context, short string) (string, i
 		return "", 0, &networks.Error{Kind: networks.KindTransient, Msg: "building Threads token request failed", Err: err}
 	}
 	req.Header.Set("Accept", "application/json")
-	body, nerr := c.graphDo(req, short)
+	body, nerr := c.graphDo(req, short, c.appSecret)
 	if nerr != nil {
 		return "", 0, nerr
 	}

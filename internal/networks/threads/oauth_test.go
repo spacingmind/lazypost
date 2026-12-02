@@ -72,6 +72,9 @@ func TestThreadsExchangeLongLived(t *testing.T) {
 			t.Errorf("long-lived exchange method = %s, want GET", r.Method)
 		}
 		longGrant = r.URL.Query().Get("grant_type")
+		if got := r.URL.Query().Get("client_secret"); got != testAppSecret {
+			t.Errorf("long-lived client_secret = %q", got)
+		}
 		if got := r.URL.Query().Get("access_token"); got != testShort {
 			t.Errorf("short token = %q, want the code-exchange token", got)
 		}
