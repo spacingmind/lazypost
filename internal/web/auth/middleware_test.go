@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testPassword = "a-long-enough-password"
@@ -219,5 +220,96 @@ func TestSafeRedirectAndCookieFlags(t *testing.T) {
 	c = newSessionCookie(e.cfg, "tok")
 	if c.Name != SecureSessionCookieName || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 		t.Fatalf("https cookie flags: %+v", c)
+	}
+}
+
+// countingBody yields n bytes and records how many the server consumed.
+type countingBody struct {
+	n    int64
+	read int64
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	if b.read >= b.n {
+		return 0, io.EOF
+	}
+	k := int64(len(p))
+	if rest := b.n - b.read; k > rest {
+		k = rest
+	}
+	for i := int64(0); i < k; i++ {
+		p[i] = 'x'
+	}
+	b.read += k
+	return int(k), nil
+}
+
+// TestCSRFBoundsBodyWithoutHeader: a multipart POST without X-CSRF-Token must
+// not make the middleware buffer an unbounded body (RAM and temp files).
+func TestCSRFBoundsBodyWithoutHeader(t *testing.T) {
+	e := newTestEnv(t)
+	e.cfg.MaxUploadBytes = 1 << 20 // 1 MiB limit (+1 MiB framing allowance)
+	token, _ := e.login(t)
+	called := false
+	h := e.svc.RequireSession(e.svc.CSRF(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })))
+
+	body := &countingBody{n: 64 << 20}
+	req := httptest.NewRequest(http.MethodPost, "/compose/media", body)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=xxxx")
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if called {
+		t.Fatal("an oversized request without a CSRF token must never reach the handler")
+	}
+	if rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusForbidden && rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if body.read > 3<<20 {
+		t.Fatalf("the middleware consumed %d MiB of a 64 MiB body; it must stop at the limit", body.read>>20)
+	}
+}
+
+// TestCSRFIgnoresTokenInURLQuery: only the body (or header) carries the token.
+func TestCSRFIgnoresTokenInURLQuery(t *testing.T) {
+	e := newTestEnv(t)
+	token, sess := e.login(t)
+	h := e.svc.RequireSession(e.svc.CSRF(okHandler()))
+	req := httptest.NewRequest(http.MethodPost, "/logout?csrf_token="+url.QueryEscape(sess.CSRFToken), strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a token in the URL must not be accepted, got %d", rec.Code)
+	}
+}
+
+// TestSlidingSessionRefreshesCookie: when the server-side expiry slides, the
+// browser cookie is re-issued with a full Max-Age; inside the refresh interval
+// it is not re-sent.
+func TestSlidingSessionRefreshesCookie(t *testing.T) {
+	e := newTestEnv(t)
+	token, _ := e.login(t)
+	h := e.svc.RequireSession(okHandler())
+	hit := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/posts", nil)
+		req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if cs := hit().Result().Cookies(); len(cs) != 0 {
+		t.Fatalf("no cookie refresh expected right after login, got %+v", cs)
+	}
+	e.clk.Advance(2 * time.Minute)
+	cs := hit().Result().Cookies()
+	if len(cs) != 1 || cs[0].Name != SessionCookieName || cs[0].Value != token || cs[0].MaxAge != sessionCookieMaxAge || !cs[0].HttpOnly {
+		t.Fatalf("cookie must be re-issued with a fresh Max-Age: %+v", cs)
+	}
+	e.clk.Advance(10 * time.Second)
+	if cs := hit().Result().Cookies(); len(cs) != 0 {
+		t.Fatalf("no refresh inside the minimum interval, got %+v", cs)
 	}
 }

@@ -45,6 +45,9 @@ type Session struct {
 	Username  string
 	CSRFToken string
 	ExpiresAt time.Time
+	// Refreshed is set by Lookup when it slid the expiry forward, so the
+	// caller can re-issue the cookie with a fresh Max-Age.
+	Refreshed bool
 }
 
 // Options configures a Service. Now and Logger are optional; HashParams may
@@ -266,6 +269,7 @@ func (s *Service) Lookup(ctx context.Context, token string) (Session, error) {
 		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE id = ?`, expires, id); err != nil {
 			return Session{}, fmt.Errorf("auth: refresh session: %w", err)
 		}
+		sess.Refreshed = true
 	}
 	sess.ExpiresAt = time.Unix(expires, 0).UTC()
 	return sess, nil
