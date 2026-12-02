@@ -146,7 +146,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) registry(p networks.Publisher) networks.Registry {
 	return networks.Registry{Publishers: map[domain.Network]networks.Publisher{
-		domain.NetworkX: p, domain.NetworkFacebookPage: p, domain.NetworkInstagram: p,
+		domain.NetworkX: p, domain.NetworkFacebookPage: p, domain.NetworkInstagram: p, domain.NetworkThreads: p,
 	}}
 }
 
@@ -975,5 +975,36 @@ func TestSchedulerSkipsPendingReview(t *testing.T) {
 	}
 	if got := e.get(held.ID); got.Status != domain.PostPublished {
 		t.Fatalf("approved post status = %s", got.Status)
+	}
+}
+
+func TestSchedulerPassesReplyControl(t *testing.T) {
+	e := newEnv(t)
+	th := e.channel(domain.NetworkThreads, "th1")
+	x := e.channel(domain.NetworkX, "x1")
+	at := e.clk.Now().Add(time.Minute)
+	p, err := e.eng.CreatePost(e.ctx, core.CreatePostInput{
+		Text: "hello", Mode: core.ModeSchedule, ScheduledAt: &at,
+		Targets: []core.TargetInput{{ChannelID: th.ID, ReplyControl: "mentioned_only"}, {ChannelID: x.ID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := e.scheduler(e.pub, nil)
+	e.clk.Advance(2 * time.Minute)
+	if n := e.tick(s); n != 2 {
+		t.Fatalf("claimed %d, want 2", n)
+	}
+	if got := e.get(p.ID).Status; got != domain.PostPublished {
+		t.Fatalf("post status = %s", got)
+	}
+	e.pub.mu.Lock()
+	defer e.pub.mu.Unlock()
+	seen := map[domain.Network]string{}
+	for _, req := range e.pub.reqs {
+		seen[req.Channel.Network] = req.ReplyControl
+	}
+	if len(seen) != 2 || seen[domain.NetworkThreads] != "mentioned_only" || seen[domain.NetworkX] != "" {
+		t.Fatalf("reply_control per publish request = %v", seen)
 	}
 }

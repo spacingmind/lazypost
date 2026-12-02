@@ -112,6 +112,7 @@ type Target struct {
 	PostID        int64
 	ChannelID     int64
 	TextOverride  *string
+	ReplyControl  string // Threads only: everyone | accounts_you_follow | mentioned_only; "" = network default
 	Status        TargetStatus
 	ExternalID    string
 	ExternalURL   string

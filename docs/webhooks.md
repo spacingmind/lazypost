@@ -68,6 +68,6 @@ function verify(headers, rawBody) {
 
 ## Events and retries
 
-Events: `post.created`, `post.scheduled`, `post.published`, `post.failed`, `post.deleted`. Configure which ones reach each URL with the webhook's event filter; inactive webhooks receive nothing.
+Events: `post.created`, `post.scheduled`, `post.published`, `post.failed`, `post.deleted`, `post.pending_review`, `post.approved`, `post.rejected` (the last three belong to the review gate). Configure which ones reach each URL with the webhook's event filter; inactive webhooks receive nothing.
 
 Failed deliveries are retried with backoff after 30s, 2m, 10m, 1h and 6h, for **6 attempts total**. A non-2xx response is retried (including 4xx), so make your receiver idempotent. Each attempt is a fresh request with a fresh timestamp/signature. Targets are validated through the SSRF guard: public `http(s)` URLs only, no loopback, private, link-local, CGNAT or metadata addresses, no redirects into those ranges, with response size caps and timeouts. A private/localhost receiver will be blocked even on your own network — use a public HTTPS endpoint or a tunnel that presents a public hostname.

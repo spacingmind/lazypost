@@ -25,13 +25,19 @@ type webhookRow struct {
 }
 
 type settingsData struct {
-	Tokens          []domain.APIToken
-	Webhooks        []webhookRow
-	EventOptions    []eventOption
-	DefaultTZ       string
-	BaseURL         string
-	XRedirectURI    string
-	MetaRedirectURI string
+	Tokens             []domain.APIToken
+	Webhooks           []webhookRow
+	EventOptions       []eventOption
+	DefaultTZ          string
+	BaseURL            string
+	XRedirectURI       string
+	MetaRedirectURI    string
+	ThreadsRedirectURI string
+
+	// Review gate settings (stored in the settings table, not env).
+	ReviewRequiredFor string // none | api | all
+	MCPCanApprove     bool
+	ReviewError       string
 
 	// Form values and messages, kept so a failed POST re-renders the form
 	// with what the user typed instead of a blank page.
@@ -54,6 +60,8 @@ func (s *Server) registerSettings(mux *http.ServeMux) {
 	mux.HandleFunc("GET /settings", s.settingsPage)
 	mux.HandleFunc("POST /settings/tokens", s.tokenCreate)
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", s.tokenRevoke)
+	mux.HandleFunc("POST /settings/review", s.reviewSettingsSave)
+	mux.HandleFunc("GET /settings/review", postOnly)
 	mux.HandleFunc("POST /settings/webhooks", s.webhookCreate)
 	mux.HandleFunc("POST /settings/webhooks/{id}/toggle", s.webhookToggle)
 	mux.HandleFunc("POST /settings/webhooks/{id}/delete", s.webhookDelete)
@@ -113,6 +121,70 @@ func (s *Server) tokenRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.redirectFlash(w, r, "/settings", "ok", "Token revoked.")
+}
+
+// reviewSettingsSave stores review_required_for and mcp_can_approve. A field
+// missing from the form is left alone; invalid values re-render the page with
+// the validation message and change nothing.
+func (s *Server) reviewSettingsSave(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSettingsService(w, r) {
+		return
+	}
+	updates := []struct{ key, value string }{
+		{core.SettingReviewRequiredFor, strings.TrimSpace(r.FormValue("review_required_for"))},
+		{core.SettingMCPCanApprove, strings.TrimSpace(r.FormValue("mcp_can_approve"))},
+	}
+	// Validate everything first so a bad second field does not leave the
+	// first one half-applied.
+	for _, u := range updates {
+		if u.value == "" {
+			continue
+		}
+		if !validReviewSetting(u.key, u.value) {
+			s.reviewSettingsInvalid(w, r, u.key)
+			return
+		}
+	}
+	for _, u := range updates {
+		if u.value == "" {
+			continue
+		}
+		if err := s.Service.SetSetting(r.Context(), u.key, u.value); err != nil {
+			var ve *domain.ValidationError
+			if errors.As(err, &ve) {
+				s.reviewSettingsInvalid(w, r, u.key)
+				return
+			}
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	s.redirectFlash(w, r, "/settings", "ok", "Review settings saved.")
+}
+
+func validReviewSetting(key, value string) bool {
+	switch key {
+	case core.SettingReviewRequiredFor:
+		return value == core.ReviewNone || value == core.ReviewAPI || value == core.ReviewAll
+	case core.SettingMCPCanApprove:
+		return value == "true" || value == "false"
+	}
+	return false
+}
+
+func (s *Server) reviewSettingsInvalid(w http.ResponseWriter, r *http.Request, key string) {
+	data, err := s.settingsPageData(r.Context())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	switch key {
+	case core.SettingReviewRequiredFor:
+		data.ReviewError = "Choose none, api or all for review_required_for."
+	default:
+		data.ReviewError = "Choose true or false for mcp_can_approve."
+	}
+	s.renderSettings(w, r, http.StatusUnprocessableEntity, data)
 }
 
 func (s *Server) webhookCreate(w http.ResponseWriter, r *http.Request) {
@@ -194,14 +266,26 @@ func (s *Server) webhookDelete(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) settingsPageData(ctx context.Context) (settingsData, error) {
 	data := settingsData{
-		DefaultTZ:       s.Cfg.DefaultTZ,
-		BaseURL:         s.Cfg.BaseURL,
-		XRedirectURI:    s.redirectURI("x"),
-		MetaRedirectURI: s.redirectURI("meta"),
+		DefaultTZ:          s.Cfg.DefaultTZ,
+		BaseURL:            s.Cfg.BaseURL,
+		XRedirectURI:       s.redirectURI("x"),
+		MetaRedirectURI:    s.redirectURI("meta"),
+		ThreadsRedirectURI: s.redirectURI("threads"),
+		ReviewRequiredFor:  core.ReviewAPI,
 	}
 	s.setEventOptions(&data, nil)
 	if s.Service == nil {
 		return data, nil
+	}
+	if v, found, err := s.Service.GetSetting(ctx, core.SettingReviewRequiredFor); err != nil {
+		return data, err
+	} else if found && (v == core.ReviewNone || v == core.ReviewAPI || v == core.ReviewAll) {
+		data.ReviewRequiredFor = v
+	}
+	if v, found, err := s.Service.GetSetting(ctx, core.SettingMCPCanApprove); err != nil {
+		return data, err
+	} else if found {
+		data.MCPCanApprove = v == "true"
 	}
 	tokens, err := s.Service.ListTokens(ctx)
 	if err != nil {

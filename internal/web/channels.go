@@ -56,9 +56,10 @@ type channelCard struct {
 }
 
 type channelsData struct {
-	Channels    []channelCard
-	ConnectX    bool
-	ConnectMeta bool
+	Channels       []channelCard
+	ConnectX       bool
+	ConnectMeta    bool
+	ConnectThreads bool
 }
 
 type channelData struct {
@@ -97,8 +98,9 @@ func postOnly(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) channelsPage(w http.ResponseWriter, r *http.Request) {
 	data := channelsData{
-		ConnectX:    s.Registry.Connectors[domain.NetworkX] != nil,
-		ConnectMeta: s.Registry.Connectors[domain.NetworkFacebookPage] != nil,
+		ConnectX:       s.Registry.Connectors[domain.NetworkX] != nil,
+		ConnectMeta:    s.Registry.Connectors[domain.NetworkFacebookPage] != nil,
+		ConnectThreads: s.Registry.Connectors[domain.NetworkThreads] != nil,
 	}
 	if s.Service != nil {
 		channels, err := s.Service.ListChannels(r.Context())
@@ -456,6 +458,8 @@ func networkLabel(n domain.Network) string {
 		return "Facebook Page"
 	case domain.NetworkInstagram:
 		return "Instagram"
+	case domain.NetworkThreads:
+		return "Threads"
 	default:
 		return string(n)
 	}
@@ -467,6 +471,8 @@ func reconnectURL(n domain.Network) string {
 		return "/oauth/x/start"
 	case domain.NetworkFacebookPage, domain.NetworkInstagram:
 		return "/oauth/meta/start"
+	case domain.NetworkThreads:
+		return "/oauth/threads/start"
 	default:
 		return ""
 	}

@@ -823,3 +823,109 @@ func TestMCPCreateDescribesHumanReview(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPPerChannelReplyControl(t *testing.T) {
+	svc := newFakeService()
+	ts := newTestServer(t, svc, Options{})
+	session := initializeSession(t, ts)
+	headers := authHeaders(map[string]string{"Mcp-Session-Id": session})
+
+	// create_post forwards the per-channel map as TargetInput.ReplyControl and
+	// the post JSON reports it back.
+	_, body := send(t, ts, http.MethodPost, toolCall(2, "create_post", map[string]any{
+		"text":                      "hi",
+		"channel_ids":               []int64{1, 2},
+		"per_channel_text":          map[string]string{"1": "short"},
+		"per_channel_reply_control": map[string]string{"2": "mentioned_only"},
+	}), headers)
+	tool := decodeTool(t, body)
+	if tool.IsError {
+		t.Fatalf("create_post error: %s", tool.Content[0].Text)
+	}
+	svc.mu.Lock()
+	got := svc.createInputs[0].Targets
+	svc.mu.Unlock()
+	if len(got) != 2 || got[0].ReplyControl != "" || got[0].Text == nil || got[1].ReplyControl != "mentioned_only" || got[1].Text != nil {
+		t.Fatalf("targets = %+v", got)
+	}
+	var created struct {
+		Targets []struct {
+			ChannelID    int64  `json:"channel_id"`
+			ReplyControl string `json:"reply_control"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(tool.StructuredContent, &created); err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Targets) != 2 || created.Targets[1].ReplyControl != "mentioned_only" || created.Targets[0].ReplyControl != "" {
+		t.Fatalf("post targets = %+v", created.Targets)
+	}
+
+	// A key that is not in channel_ids is an argument error, like per_channel_text.
+	_, body = send(t, ts, http.MethodPost, toolCall(3, "create_post", map[string]any{
+		"text": "hi", "channel_ids": []int64{1},
+		"per_channel_reply_control": map[string]string{"9": "everyone"},
+	}), headers)
+	if tool = decodeTool(t, body); !tool.IsError || !strings.Contains(tool.Content[0].Text, "per_channel_reply_control key") {
+		t.Fatalf("unknown channel key: %+v", tool)
+	}
+
+	// schedule_post and update_post take it too; update needs channel_ids.
+	_, body = send(t, ts, http.MethodPost, toolCall(4, "schedule_post", map[string]any{
+		"text": "hi", "channel_ids": []int64{1}, "publish_now": true,
+		"per_channel_reply_control": map[string]string{"1": "accounts_you_follow"},
+	}), headers)
+	if tool = decodeTool(t, body); tool.IsError {
+		t.Fatalf("schedule_post: %s", tool.Content[0].Text)
+	}
+	svc.mu.Lock()
+	sched := svc.createInputs[len(svc.createInputs)-1].Targets
+	svc.mu.Unlock()
+	if len(sched) != 1 || sched[0].ReplyControl != "accounts_you_follow" {
+		t.Fatalf("schedule_post targets = %+v", sched)
+	}
+	var updID int64
+	{
+		var v struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.Unmarshal(tool.StructuredContent, &v); err != nil {
+			t.Fatal(err)
+		}
+		updID = v.ID
+	}
+	_, body = send(t, ts, http.MethodPost, toolCall(5, "update_post", map[string]any{
+		"post_id": updID, "per_channel_reply_control": map[string]string{"1": "everyone"},
+	}), headers)
+	if tool = decodeTool(t, body); !tool.IsError || !strings.Contains(tool.Content[0].Text, "channel_ids is required") {
+		t.Fatalf("update without channel_ids: %+v", tool)
+	}
+	_, body = send(t, ts, http.MethodPost, toolCall(6, "update_post", map[string]any{
+		"post_id": updID, "channel_ids": []int64{1}, "per_channel_reply_control": map[string]string{"1": "everyone"},
+	}), headers)
+	if tool = decodeTool(t, body); tool.IsError {
+		t.Fatalf("update_post: %s", tool.Content[0].Text)
+	}
+	svc.mu.Lock()
+	upd := svc.updateInputs[len(svc.updateInputs)-1]
+	svc.mu.Unlock()
+	if upd.Targets == nil || (*upd.Targets)[0].ReplyControl != "everyone" {
+		t.Fatalf("update targets = %+v", upd.Targets)
+	}
+
+	// The tool schemas advertise the argument with its allowed values.
+	for _, tl := range allTools() {
+		switch tl.Name {
+		case "create_post", "schedule_post", "add_to_queue", "update_post":
+			props, _ := tl.InputSchema["properties"].(map[string]any)
+			prop, ok := props["per_channel_reply_control"].(map[string]any)
+			if !ok {
+				t.Errorf("%s has no per_channel_reply_control", tl.Name)
+				continue
+			}
+			if d, _ := prop["description"].(string); !strings.Contains(d, "accounts_you_follow") || !strings.Contains(d, "mentioned_only") {
+				t.Errorf("%s: description does not list the values: %q", tl.Name, d)
+			}
+		}
+	}
+}

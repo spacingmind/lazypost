@@ -285,3 +285,20 @@ func validateThreads(text string, media []Media, fields map[string]string) {
 		}
 	}
 }
+
+// Threads reply_control values. An empty value means "omit": the network's
+// default (everyone) applies.
+const (
+	ReplyControlEveryone          = "everyone"
+	ReplyControlAccountsYouFollow = "accounts_you_follow"
+	ReplyControlMentionedOnly     = "mentioned_only"
+)
+
+// ValidReplyControl reports whether v is a non-empty, supported reply_control.
+func ValidReplyControl(v string) bool {
+	switch v {
+	case ReplyControlEveryone, ReplyControlAccountsYouFollow, ReplyControlMentionedOnly:
+		return true
+	}
+	return false
+}

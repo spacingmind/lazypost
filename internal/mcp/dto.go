@@ -54,6 +54,7 @@ type targetDTO struct {
 	ID            int64               `json:"id"`
 	ChannelID     int64               `json:"channel_id"`
 	Text          string              `json:"text"`
+	ReplyControl  string              `json:"reply_control,omitempty"`
 	Status        domain.TargetStatus `json:"status"`
 	ExternalID    string              `json:"external_id"`
 	ExternalURL   string              `json:"external_url"`
@@ -68,6 +69,7 @@ func targetDTOFrom(t domain.Target, baseText string) targetDTO {
 		ID:            t.ID,
 		ChannelID:     t.ChannelID,
 		Text:          t.EffectiveText(baseText),
+		ReplyControl:  t.ReplyControl,
 		Status:        t.Status,
 		ExternalID:    t.ExternalID,
 		ExternalURL:   t.ExternalURL,

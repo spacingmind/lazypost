@@ -9,7 +9,31 @@
   <ul>
     <li><code>{{.Data.XRedirectURI}}</code></li>
     <li><code>{{.Data.MetaRedirectURI}}</code></li>
+    <li><code>{{.Data.ThreadsRedirectURI}}</code></li>
   </ul>
+  <p class="hint">Threads reuses the Meta app, so its redirect URI is added to the same app. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/threads-app.md">docs/threads-app.md</a>.</p>
+</section>
+
+<section class="card">
+  <h2>Review</h2>
+  <p class="hint">Posts that need review wait on the <a href="/review">Review</a> page until a human approves them. These settings are stored in the database.</p>
+  <form method="post" action="/settings/review">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="review-required-for">Require review for</label>
+    <select id="review-required-for" name="review_required_for">
+      <option value="none"{{if eq .Data.ReviewRequiredFor "none"}} selected{{end}}>none: nothing waits for review</option>
+      <option value="api"{{if eq .Data.ReviewRequiredFor "api"}} selected{{end}}>api: posts from the REST API and MCP (default)</option>
+      <option value="all"{{if eq .Data.ReviewRequiredFor "all"}} selected{{end}}>all: every post, including the web UI</option>
+    </select>
+    <label for="mcp-can-approve">MCP agents can approve posts</label>
+    <select id="mcp-can-approve" name="mcp_can_approve">
+      <option value="false"{{if not .Data.MCPCanApprove}} selected{{end}}>false: approve_post and reject_post are hidden (default)</option>
+      <option value="true"{{if .Data.MCPCanApprove}} selected{{end}}>true: agents may approve and reject posts</option>
+    </select>
+    <p class="hint">Leave this off so an agent cannot approve its own posts.</p>
+    {{if .Data.ReviewError}}<p class="form-error" role="alert">{{.Data.ReviewError}}</p>{{end}}
+    <p><button class="btn primary" type="submit">Save review settings</button></p>
+  </form>
 </section>
 
 <section>

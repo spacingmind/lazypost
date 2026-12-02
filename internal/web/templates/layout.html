@@ -18,6 +18,7 @@
     <a href="/posts"{{if eq .Nav "posts"}} aria-current="page"{{end}}>Posts</a>
     <a href="/compose"{{if eq .Nav "compose"}} aria-current="page"{{end}}>Compose</a>
     <a href="/calendar"{{if eq .Nav "calendar"}} aria-current="page"{{end}}>Calendar</a>
+    <a href="/review"{{if eq .Nav "review"}} aria-current="page"{{end}}>Review{{if gt .ReviewCount 0}} <span class="nav-badge" aria-label="{{.ReviewCountLabel}} waiting for review">{{.ReviewCountLabel}}</span>{{end}}</a>
     <a href="/channels"{{if eq .Nav "channels"}} aria-current="page"{{end}}>Channels</a>
     <a href="/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
   </nav>

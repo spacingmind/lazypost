@@ -75,6 +75,7 @@ type targetPlan struct {
 	channel      domain.Channel
 	text         string
 	textOverride *string
+	replyControl string
 	nextAt       *time.Time
 	// status, when set, overrides the pending/scheduled derivation (canceled
 	// targets must stay canceled when a canceled post's target set changes).
@@ -139,7 +140,15 @@ func (s *Engine) planTargets(ctx context.Context, tx *db.Store, inputs []TargetI
 		for k, msg := range domain.ValidateForNetwork(ch.Network, text, media) {
 			fields[f+"."+k] = msg
 		}
-		plans = append(plans, targetPlan{channel: ch, text: text, textOverride: in.Text})
+		if in.ReplyControl != "" {
+			switch {
+			case ch.Network != domain.NetworkThreads:
+				fields[f+".reply_control"] = "reply_control is only supported on Threads channels"
+			case !domain.ValidReplyControl(in.ReplyControl):
+				fields[f+".reply_control"] = "reply_control must be everyone, accounts_you_follow or mentioned_only"
+			}
+		}
+		plans = append(plans, targetPlan{channel: ch, text: text, textOverride: in.Text, replyControl: in.ReplyControl})
 	}
 	return plans, media
 }

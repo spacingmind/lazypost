@@ -192,7 +192,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (domain.Target, error) {
 		updated  int64
 	)
 	err := sc.Scan(&t.ID, &postID, &t.ChannelID, &override, &status, &t.ExternalID, &t.ExternalURL,
-		&t.Attempts, &t.LastError, &next, &pub, &created, &updated)
+		&t.Attempts, &t.LastError, &next, &pub, &created, &updated, &t.ReplyControl)
 	if err != nil {
 		return domain.Target{}, err
 	}
@@ -205,7 +205,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (domain.Target, error) {
 }
 
 const targetCols = `id, post_id, channel_id, text_override, status, external_id, external_url,
-	attempts, last_error, next_attempt_at, published_at, created_at, updated_at`
+	attempts, last_error, next_attempt_at, published_at, created_at, updated_at, reply_control`
 
 // InsertTargets inserts one row per target (text override, status and
 // next_attempt_at as given) and fills back IDs.
@@ -214,10 +214,10 @@ func (s *Store) InsertTargets(ctx context.Context, postID int64, targets []domai
 	for i := range targets {
 		t := &targets[i]
 		res, err := s.exec(ctx, `INSERT INTO post_targets
-			(post_id, channel_id, text_override, status, attempts, next_attempt_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			(post_id, channel_id, text_override, status, attempts, next_attempt_at, created_at, updated_at, reply_control)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			postID, t.ChannelID, strArg(t.TextOverride), string(t.Status), t.Attempts,
-			unixArg(t.NextAttemptAt), unix(now), unix(now))
+			unixArg(t.NextAttemptAt), unix(now), unix(now), t.ReplyControl)
 		if err != nil {
 			return err
 		}

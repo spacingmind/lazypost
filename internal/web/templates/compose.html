@@ -64,6 +64,17 @@
                 <label for="override-{{.ID}}">Text override (optional)</label>
                 <textarea id="override-{{.ID}}" name="override_{{.ID}}" rows="3" placeholder="Leave blank to use base text">{{.OverrideText}}</textarea>
               </details>
+              {{if .IsThreads}}
+                <div class="reply-control">
+                  <label for="reply-control-{{.ID}}">Who can reply (Threads)</label>
+                  <select id="reply-control-{{.ID}}" name="reply_control_{{.ID}}">
+                    <option value=""{{if eq .ReplyControl ""}} selected{{end}}>Default (everyone)</option>
+                    <option value="everyone"{{if eq .ReplyControl "everyone"}} selected{{end}}>Everyone</option>
+                    <option value="accounts_you_follow"{{if eq .ReplyControl "accounts_you_follow"}} selected{{end}}>Accounts you follow</option>
+                    <option value="mentioned_only"{{if eq .ReplyControl "mentioned_only"}} selected{{end}}>Mentioned only</option>
+                  </select>
+                </div>
+              {{end}}
             {{end}}
           </div>
         {{end}}
@@ -129,12 +140,20 @@
     {{if .Data.ScheduledError}}<p class="field-error" role="alert">{{.Data.ScheduledError}}</p>{{end}}
   </section>
 
+  {{if .Data.EditPending}}
+  <div class="composer-actions">
+    <p class="hint">This post is waiting for review. Approving keeps the time or queue slot that was requested.</p>
+    <button type="submit" name="action" value="save_approve" class="btn primary">Save and approve</button>
+    <button type="submit" name="action" value="save" class="btn">Save changes (keep in review)</button>
+  </div>
+  {{else}}
   <div class="composer-actions">
     <button type="submit" name="action" value="now" class="btn primary">Publish now</button>
     <button type="submit" name="action" value="schedule" class="btn">Schedule</button>
     <button type="submit" name="action" value="queue" class="btn">Add to queue</button>
     <button type="submit" name="action" value="draft" class="btn">Save draft</button>
   </div>
+  {{end}}
 </form>
 
 <script src="/static/composer.js" defer></script>

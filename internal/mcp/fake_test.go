@@ -92,6 +92,7 @@ func (f *fakeService) buildTargets(postID int64, in []core.TargetInput, mode cor
 			PostID:       postID,
 			ChannelID:    t.ChannelID,
 			TextOverride: t.Text,
+			ReplyControl: t.ReplyControl,
 			Status:       targetStatusForMode(mode),
 		})
 	}

@@ -75,6 +75,17 @@ func propPerChannelText() map[string]any {
 	}
 }
 
+func propPerChannelReplyControl() map[string]any {
+	return map[string]any{
+		"type":        "object",
+		"description": "Optional Threads reply_control per channel, keyed by channel id as a string, for example {\"12\":\"accounts_you_follow\"}. Values: everyone, accounts_you_follow, mentioned_only. Only valid for Threads channels; a missing key uses the network default.",
+		"additionalProperties": map[string]any{
+			"type": "string",
+			"enum": []string{"everyone", "accounts_you_follow", "mentioned_only"},
+		},
+	}
+}
+
 func propScheduledAt() map[string]any {
 	return map[string]any{
 		"type":        "string",
@@ -114,12 +125,13 @@ func allTools() []toolDef {
 			Name:        "create_post",
 			Description: withReviewNotice("Save a draft post for one or more channels. Nothing is published until schedule_post or add_to_queue is called."),
 			InputSchema: jsonObject(map[string]any{
-				"text":             propText(),
-				"channel_ids":      propChannelIDs(),
-				"per_channel_text": propPerChannelText(),
-				"media_ids":        propMediaIDs(),
-				"label_ids":        propLabelIDs(),
-				"idempotency_key":  propIdempotencyKey(),
+				"text":                      propText(),
+				"channel_ids":               propChannelIDs(),
+				"per_channel_text":          propPerChannelText(),
+				"per_channel_reply_control": propPerChannelReplyControl(),
+				"media_ids":                 propMediaIDs(),
+				"label_ids":                 propLabelIDs(),
+				"idempotency_key":           propIdempotencyKey(),
 			}, "channel_ids"),
 		},
 		{
@@ -128,15 +140,16 @@ func allTools() []toolDef {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"post_id":          propPostID(),
-					"text":             propText(),
-					"channel_ids":      propChannelIDs(),
-					"per_channel_text": propPerChannelText(),
-					"media_ids":        propMediaIDs(),
-					"label_ids":        propLabelIDs(),
-					"idempotency_key":  propIdempotencyKey(),
-					"scheduled_at":     propScheduledAt(),
-					"publish_now":      propBool("When true, publish as soon as the scheduler picks the post up instead of using scheduled_at."),
+					"post_id":                   propPostID(),
+					"text":                      propText(),
+					"channel_ids":               propChannelIDs(),
+					"per_channel_text":          propPerChannelText(),
+					"per_channel_reply_control": propPerChannelReplyControl(),
+					"media_ids":                 propMediaIDs(),
+					"label_ids":                 propLabelIDs(),
+					"idempotency_key":           propIdempotencyKey(),
+					"scheduled_at":              propScheduledAt(),
+					"publish_now":               propBool("When true, publish as soon as the scheduler picks the post up instead of using scheduled_at."),
 				},
 				"required":             []string{},
 				"additionalProperties": false,
@@ -151,13 +164,14 @@ func allTools() []toolDef {
 			Name:        "add_to_queue",
 			Description: withReviewNotice("Add a post to a channel's queue. Either create and queue in one call (text/channel_ids), or queue an existing draft (post_id). The next free slot is computed in the channel's timezone."),
 			InputSchema: jsonObject(map[string]any{
-				"post_id":          propPostID(),
-				"text":             propText(),
-				"channel_ids":      propChannelIDs(),
-				"per_channel_text": propPerChannelText(),
-				"media_ids":        propMediaIDs(),
-				"label_ids":        propLabelIDs(),
-				"idempotency_key":  propIdempotencyKey(),
+				"post_id":                   propPostID(),
+				"text":                      propText(),
+				"channel_ids":               propChannelIDs(),
+				"per_channel_text":          propPerChannelText(),
+				"per_channel_reply_control": propPerChannelReplyControl(),
+				"media_ids":                 propMediaIDs(),
+				"label_ids":                 propLabelIDs(),
+				"idempotency_key":           propIdempotencyKey(),
 			}),
 		},
 		{
@@ -188,13 +202,14 @@ func allTools() []toolDef {
 			Name:        "update_post",
 			Description: withLimits("Update the editable fields of a post that has not been published yet. Only supplied fields change; supplying channel_ids or media_ids or label_ids replaces that whole set."),
 			InputSchema: jsonObject(map[string]any{
-				"post_id":          propPostID(),
-				"text":             propText(),
-				"channel_ids":      propChannelIDs(),
-				"per_channel_text": propPerChannelText(),
-				"media_ids":        propMediaIDs(),
-				"label_ids":        propLabelIDs(),
-				"scheduled_at":     propScheduledAt(),
+				"post_id":                   propPostID(),
+				"text":                      propText(),
+				"channel_ids":               propChannelIDs(),
+				"per_channel_text":          propPerChannelText(),
+				"per_channel_reply_control": propPerChannelReplyControl(),
+				"media_ids":                 propMediaIDs(),
+				"label_ids":                 propLabelIDs(),
+				"scheduled_at":              propScheduledAt(),
 			}, "post_id"),
 		},
 		{
@@ -331,7 +346,7 @@ func (h *handler) callTool(ctx context.Context, name string, rawArgs []byte) (an
 		if aerr := decodeArgs(rawArgs, &args); aerr != nil {
 			return nil, aerr
 		}
-		targets, aerr := buildTargets(args.ChannelIDs, args.PerChannelText)
+		targets, aerr := buildTargets(args.ChannelIDs, args.PerChannelText, args.PerChannelReplyControl)
 		if aerr != nil {
 			return nil, aerr
 		}
@@ -518,11 +533,11 @@ func (h *handler) schedulePost(ctx context.Context, args scheduleArgs) (any, err
 			return nil, argError("post_id must be a positive integer")
 		}
 		in := core.UpdatePostInput{Text: args.Text, Source: core.SourceMCP}
-		if args.ChannelIDs != nil || args.PerChannelText != nil {
+		if args.ChannelIDs != nil || args.PerChannelText != nil || args.PerChannelReplyControl != nil {
 			if args.ChannelIDs == nil {
-				return nil, argError("channel_ids is required when per_channel_text is set")
+				return nil, argError("channel_ids is required when per_channel_text or per_channel_reply_control is set")
 			}
-			targets, aerr := buildTargets(*args.ChannelIDs, mapValue(args.PerChannelText))
+			targets, aerr := buildTargets(*args.ChannelIDs, mapValue(args.PerChannelText), mapValue(args.PerChannelReplyControl))
 			if aerr != nil {
 				return nil, aerr
 			}
@@ -559,7 +574,7 @@ func (h *handler) schedulePost(ctx context.Context, args scheduleArgs) (any, err
 	if args.ChannelIDs != nil {
 		ids = *args.ChannelIDs
 	}
-	targets, aerr := buildTargets(ids, mapValue(args.PerChannelText))
+	targets, aerr := buildTargets(ids, mapValue(args.PerChannelText), mapValue(args.PerChannelReplyControl))
 	if aerr != nil {
 		return nil, aerr
 	}
@@ -600,7 +615,7 @@ func (h *handler) addToQueue(ctx context.Context, args queueArgs) (any, error) {
 		}
 		return postDTOFrom(post), nil
 	}
-	targets, aerr := buildTargets(args.ChannelIDs, args.PerChannelText)
+	targets, aerr := buildTargets(args.ChannelIDs, args.PerChannelText, args.PerChannelReplyControl)
 	if aerr != nil {
 		return nil, aerr
 	}
@@ -678,11 +693,11 @@ func (h *handler) updatePost(ctx context.Context, args updateArgs) (any, error) 
 		}
 		in.ScheduledAt = at
 	}
-	if args.ChannelIDs != nil || args.PerChannelText != nil {
+	if args.ChannelIDs != nil || args.PerChannelText != nil || args.PerChannelReplyControl != nil {
 		if args.ChannelIDs == nil {
-			return nil, argError("channel_ids is required when per_channel_text is set")
+			return nil, argError("channel_ids is required when per_channel_text or per_channel_reply_control is set")
 		}
-		targets, aerr := buildTargets(*args.ChannelIDs, mapValue(args.PerChannelText))
+		targets, aerr := buildTargets(*args.ChannelIDs, mapValue(args.PerChannelText), mapValue(args.PerChannelReplyControl))
 		if aerr != nil {
 			return nil, aerr
 		}

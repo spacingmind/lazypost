@@ -1,0 +1,48 @@
+{{define "content"}}
+<div class="row spread page-head">
+  <h1>Review</h1>
+  <a href="/posts?status=pending_review" class="btn">Open in posts</a>
+</div>
+<p class="muted">Posts created through the API or MCP wait here until you approve them. Approving keeps the requested time or queue slot.</p>
+
+{{if not .Data.Posts}}
+  <div class="card empty-state"><p class="muted">Nothing is waiting for review.</p></div>
+{{else}}
+  {{if .Data.Truncate}}<p class="hint">Showing the first 200 posts waiting for review.</p>{{end}}
+  <div class="review-list">
+  {{range .Data.Posts}}
+    <article class="card review-card" id="post-{{.ID}}">
+      <div class="row spread">
+        <h2>Post #{{.ID}}</h2>
+        <div class="row"><span class="badge info">{{.Timing}}</span>{{if .Media}}<span class="badge muted">{{.Media}} image{{if ne .Media 1}}s{{end}}</span>{{end}}</div>
+      </div>
+      {{if .Labels}}<p class="target-badges">{{range .Labels}}<span class="badge muted">{{.Name}}</span>{{end}}</p>{{end}}
+      {{range .Targets}}
+      <div class="review-preview">
+        <div class="row spread">
+          <div><strong>{{.ChannelName}}</strong> {{if .NetworkLabel}}<span class="badge info">{{.NetworkLabel}}</span>{{end}}{{if .ReplyControl}} <span class="badge muted">replies: {{.ReplyControl}}</span>{{end}}</div>
+          {{if .Limit}}<span class="counter{{if .Over}} over{{end}}">{{.Used}} / {{.Limit}} chars</span>{{end}}
+        </div>
+        <p class="review-text">{{.Text}}</p>
+      </div>
+      {{end}}
+      <div class="review-actions">
+        <form method="post" action="/review/{{.ID}}/approve">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button class="btn primary" type="submit">Approve</button>
+        </form>
+        <a class="btn" href="/compose?edit={{.ID}}">Edit then approve</a>
+        <form method="post" action="/review/{{.ID}}/reject" class="row">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <div>
+            <label for="note-{{.ID}}">Note (optional)</label>
+            <input id="note-{{.ID}}" type="text" name="note" maxlength="1000" placeholder="Why is it rejected?">
+          </div>
+          <button class="btn danger" type="submit">Reject</button>
+        </form>
+      </div>
+    </article>
+  {{end}}
+  </div>
+{{end}}
+{{end}}

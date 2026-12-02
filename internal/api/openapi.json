@@ -665,13 +665,14 @@
         "required": ["channel_id"],
         "properties": {
           "channel_id": { "type": "integer", "format": "int64" },
-          "text": { "type": ["string", "null"], "description": "Per-channel override; null uses the base text" }
+          "text": { "type": ["string", "null"], "description": "Per-channel override; null uses the base text" },
+          "reply_control": { "type": "string", "enum": ["", "everyone", "accounts_you_follow", "mentioned_only"], "description": "Threads channels only: who may reply. Empty omits the parameter (network default). Rejected on other networks." }
         }
       },
       "CreatePostRequest": {
         "type": "object",
         "properties": {
-          "text": { "type": "string", "description": "Base text. Network limits are validated per target: X 280 weighted characters, Instagram 2200, Facebook Page 63206." },
+          "text": { "type": "string", "description": "Base text. Network limits are validated per target: X 280 weighted characters, Instagram 2200, Facebook Page 63206, Threads 500 characters (emoji count as UTF-8 bytes)." },
           "targets": { "type": "array", "items": { "$ref": "#/components/schemas/TargetInput" } },
           "media_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
           "label_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
@@ -698,6 +699,7 @@
           "id": { "type": "integer", "format": "int64" },
           "channel_id": { "type": "integer", "format": "int64" },
           "text": { "type": "string", "description": "Effective text for this channel (override or base text)" },
+          "reply_control": { "type": "string", "enum": ["everyone", "accounts_you_follow", "mentioned_only"], "description": "Threads reply_control of this target; omitted when not set" },
           "status": { "type": "string", "enum": ["pending", "scheduled", "publishing", "published", "failed", "canceled"] },
           "external_id": { "type": "string" },
           "external_url": { "type": "string" },

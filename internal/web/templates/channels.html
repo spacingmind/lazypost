@@ -15,9 +15,17 @@
     {{else}}
       <button class="btn primary" type="button" disabled>Connect Facebook Pages &amp; Instagram</button>
     {{end}}
+    {{if .Data.ConnectThreads}}
+      <a class="btn primary" href="/oauth/threads/start">Connect Threads</a>
+    {{else}}
+      <button class="btn primary" type="button" disabled>Connect Threads</button>
+    {{end}}
   </div>
   {{if not .Data.ConnectX}}
     <p class="hint">X is not configured. Set <code>LAZYPOST_X_CLIENT_ID</code> and <code>LAZYPOST_X_CLIENT_SECRET</code>, then restart. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/x-app.md">docs/x-app.md</a>.</p>
+  {{end}}
+  {{if not .Data.ConnectThreads}}
+    <p class="hint">Threads is not configured. Set <code>LAZYPOST_META_APP_ID</code> and <code>LAZYPOST_META_APP_SECRET</code>, then restart. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/threads-app.md">docs/threads-app.md</a>.</p>
   {{end}}
   {{if not .Data.ConnectMeta}}
     <p class="hint">Meta is not configured. Set <code>LAZYPOST_META_APP_ID</code> and <code>LAZYPOST_META_APP_SECRET</code>, then restart. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/meta-app.md">docs/meta-app.md</a>.</p>
@@ -36,6 +44,7 @@
         <option value="x">X</option>
         <option value="facebook_page">Facebook Page</option>
         <option value="instagram">Instagram</option>
+        <option value="threads">Threads</option>
       </select>
     </div>
     <div>

@@ -16,12 +16,16 @@ import (
 // page-specific value.
 type Page struct {
 	Title   string
-	Nav     string // which nav entry is active: posts, compose, calendar, channels, settings
+	Nav     string // which nav entry is active: posts, compose, calendar, review, channels, settings
 	CSRF    string
 	Flash   *Flash
 	DryRun  bool
 	BaseURL string
-	Data    any
+	// ReviewCount is the number of posts waiting for review, shown as a nav
+	// badge; ReviewCountLabel is "99+" past the cap. Zero hides the badge.
+	ReviewCount      int
+	ReviewCountLabel string
+	Data             any
 }
 
 // Flash is a one-shot message shown after a redirect.
@@ -120,6 +124,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		Title: title, Nav: nav, CSRF: s.Auth.CSRFToken(r), Flash: s.popFlash(w, r),
 		DryRun: s.Cfg.PublishDryRun, BaseURL: s.Cfg.BaseURL, Data: data,
 	}
+	p.ReviewCount, p.ReviewCountLabel = s.pendingReviewCount(r.Context())
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.Logger.Error("render failed", "template", name, "error", err)
@@ -187,9 +192,9 @@ func statusClass(status string) string {
 	switch status {
 	case "published", "connected":
 		return "ok"
-	case "failed", "partially_failed", "needs_reauth", "disconnected":
+	case "failed", "partially_failed", "needs_reauth", "disconnected", "rejected":
 		return "bad"
-	case "publishing", "scheduled", "queued":
+	case "publishing", "scheduled", "queued", "pending_review":
 		return "info"
 	default:
 		return "muted"

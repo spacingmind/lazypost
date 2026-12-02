@@ -734,3 +734,116 @@ func TestRunReturnsWhenListenFails(t *testing.T) {
 		t.Fatal("Run hangs after the listener failed: background workers were not stopped")
 	}
 }
+
+// login signs the browser in with the configured admin password, like a person
+// would: login page, login_csrf, POST /login. It returns the logged-in client.
+func (r *rig) login() *http.Client {
+	r.t.Helper()
+	c := newBrowser(r.t)
+	_, page := browse(r.t, c, http.MethodGet, r.srv.URL+"/login", nil)
+	resp, body := browse(r.t, c, http.MethodPost, r.srv.URL+"/login", url.Values{
+		"username": {"admin"}, "password": {"correct horse battery"}, "login_csrf": {hiddenValue(r.t, page, "login_csrf")},
+	})
+	if resp.StatusCode != http.StatusSeeOther {
+		r.t.Fatalf("login: %d %s", resp.StatusCode, body)
+	}
+	return c
+}
+
+// TestAC11MCPReviewApprovePublishOnce is the v0.1.1 end-to-end proof: an agent
+// schedules a post through MCP, it waits in pending_review (the scheduler
+// leaves it alone), a human sees it in the Review queue with the nav badge,
+// approving without the CSRF token is refused, approving with the page's token
+// releases it, and the dry-run scheduler publishes it exactly once.
+func TestAC11MCPReviewApprovePublishOnce(t *testing.T) {
+	r := newRig(t)
+	r.rpc(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
+	at := r.clk.Now().Add(time.Minute).Format(time.RFC3339)
+	held := r.tool(2, "schedule_post", map[string]any{
+		"text": "an agent wrote this", "channel_ids": []int64{r.x.ID}, "scheduled_at": at,
+	})
+	id := int64(held["id"].(float64))
+	if held["status"] != "pending_review" {
+		t.Fatalf("schedule_post status = %v, want pending_review", held["status"])
+	}
+
+	// Due time passes, but a held post is never claimed.
+	r.clk.Advance(10 * time.Minute)
+	if n, err := r.app.Scheduler.Tick(context.Background()); err != nil || n != 0 {
+		t.Fatalf("pending_review post was claimed: n=%d err=%v", n, err)
+	}
+	if n := r.auditCount("publish.ok"); n != 0 {
+		t.Fatalf("publish.ok before approval = %d", n)
+	}
+
+	// A human logs in and finds it in the queue, with the badge in the nav.
+	c := r.login()
+	resp, page := browse(t, c, http.MethodGet, r.srv.URL+"/review", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /review: %d", resp.StatusCode)
+	}
+	for _, want := range []string{"an agent wrote this", fmt.Sprintf("Post #%d", id), `aria-label="1 waiting for review">1</span>`, fmt.Sprintf(`action="/review/%d/approve"`, id)} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("/review is missing %q:\n%s", want, page)
+		}
+	}
+	approvePath := fmt.Sprintf("/review/%d/approve", id)
+
+	// Without the CSRF token the approval is rejected and nothing changes.
+	if resp, _ = browse(t, c, http.MethodPost, r.srv.URL+approvePath, url.Values{}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("approve without csrf: %d, want 403", resp.StatusCode)
+	}
+	if resp, _ = browse(t, c, http.MethodPost, r.srv.URL+approvePath, url.Values{"csrf_token": {"not-the-token"}}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("approve with a wrong csrf token: %d, want 403", resp.StatusCode)
+	}
+	if got := r.getPost(id); got.Status != "pending_review" {
+		t.Fatalf("post after the rejected approvals: %+v", got)
+	}
+	if n, err := r.app.Scheduler.Tick(context.Background()); err != nil || n != 0 {
+		t.Fatalf("post was claimed after a rejected approval: n=%d err=%v", n, err)
+	}
+
+	// With the token from the approve form on the page it is approved.
+	form := page[strings.Index(page, fmt.Sprintf(`action="%s"`, approvePath)):]
+	token := hiddenValue(t, form, "csrf_token")
+	resp, _ = browse(t, c, http.MethodPost, r.srv.URL+approvePath, url.Values{"csrf_token": {token}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/review" {
+		t.Fatalf("approve: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if got := r.getPost(id); got.Status != "scheduled" {
+		t.Fatalf("post after approval: %+v", got)
+	}
+
+	// The scheduler publishes it, once, however often it ticks.
+	for i := 0; i < 4; i++ {
+		if _, err := r.app.Scheduler.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Minute)
+	}
+	got := r.getPost(id)
+	if got.Status != "published" || len(got.Targets) != 1 || got.Targets[0].ExternalID == "" {
+		t.Fatalf("post after approval and ticks: %+v", got)
+	}
+	if n := r.auditCount("publish.ok"); n != 1 {
+		t.Fatalf("publish.ok audit events = %d, want exactly 1", n)
+	}
+	if n := r.auditCount("post.approved"); n != 1 {
+		t.Fatalf("post.approved audit events = %d, want 1", n)
+	}
+
+	// A second approval is a conflict and cannot publish again.
+	if resp, _ = browse(t, c, http.MethodPost, r.srv.URL+approvePath, url.Values{"csrf_token": {token}}); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("second approve: %d, want 409", resp.StatusCode)
+	}
+	if _, err := r.app.Scheduler.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.auditCount("publish.ok"); n != 1 {
+		t.Fatalf("publish.ok after the second approve = %d, want still 1", n)
+	}
+	// The queue is empty again and the badge is gone.
+	if _, page = browse(t, c, http.MethodGet, r.srv.URL+"/review", nil); !strings.Contains(page, "Nothing is waiting for review.") || strings.Contains(page, "nav-badge") {
+		t.Fatalf("/review after approval:\n%s", page)
+	}
+}
