@@ -115,3 +115,54 @@ Events: `post.created`, `post.scheduled`, `post.published`, `post.failed`, `post
 10. README: quick start (binary + Docker), env table, how to create the X app and the Meta app (scopes, redirect URIs),
     LAN/Tailscale exposure notes, MCP client config snippet.
 11. Docker image runs and serves `/healthz`; idle RSS measured and noted in README.
+
+---
+
+## v0.1.1 addendum: Threads + review gate
+
+Added after v0.1 shipped. Same constraints, security rules and test discipline as above.
+
+### Threads (Meta)
+
+- New network `threads`, connected through the **Threads OAuth flow** (`threads.net` authorize + `graph.threads.net` token
+  exchange), scopes `threads_basic`, `threads_content_publish` (add `threads_manage_replies` only if needed). It reuses the
+  same Meta app as Facebook/Instagram (app id/secret), with its own redirect URI `${LAZYPOST_BASE_URL}/oauth/threads/callback`.
+  Works for personal Threads profiles (no professional account required); in Development mode the profile must be a
+  Threads tester on the app.
+- Tokens: short-lived token exchanged for a long-lived one (~60 days); refresh it before expiry (scheduler or a background
+  job), mark the channel `needs_reauth` when refresh fails. Encrypted at rest like other tokens. Serialize refresh per channel.
+- Publishing uses the container flow: create container (`media_type` `TEXT` | `IMAGE` | `CAROUSEL` with children) then
+  `threads_publish`; wait for container status `FINISHED` before publishing (bounded polling). Text-only posts must work
+  without `LAZYPOST_PUBLIC_MEDIA_BASE_URL`; image posts require public media URLs exactly like Instagram (clear error otherwise).
+- Limits: 500 characters per post; carousel 2-20 items (verify current limits against the official docs and encode them in
+  `domain` limits with tests); per-profile publishing quota (respect error codes; map rate limits to retry).
+- Optional per-target setting `reply_control` (`everyone`, `accounts_you_follow`, `mentioned_only`) in the composer, API and MCP.
+- Resume/idempotency rules identical to Instagram (container ids in `publish_state`; never re-publish a target that has an
+  external id; stale-lease recovery may only resume container state).
+- Docs: `docs/threads-app.md` (enable the Threads use case on the Meta app, tester invite, redirect URI, scopes); README tables.
+
+### Review gate (approval before anything goes live)
+
+- New post status `pending_review` (and a `rejected` status). A post in `pending_review` is never claimed by the scheduler,
+  even if it has a `scheduled_at` or queue slot.
+- Setting `review_required_for` with values `none` | `api` (default: posts created via REST API or MCP need review) | `all`.
+  Stored in the DB, editable in Settings (not only env). Posts created in the web UI by the admin skip review unless `all`.
+- Web UI: a "Review" queue page (and a badge in the nav) listing pending posts with full per-channel previews; actions
+  **Approve** (keeps the requested mode: schedule at its time, add to queue, or publish now), **Edit then approve**,
+  **Reject** (with an optional note). Approve/reject are POST + CSRF protected and audited.
+- REST/MCP: create endpoints/tools return `pending_review` when the gate applies; add `approve_post` / `reject_post`
+  endpoints and MCP tools, but the MCP tools must be disabled by default (a setting `mcp_can_approve`, default false) so an
+  agent cannot approve its own posts. Tool descriptions must state that posts await human review.
+- Webhooks: `post.pending_review`, `post.approved`, `post.rejected`.
+- Tests: gate applies per setting and source; scheduler never publishes `pending_review`; approve keeps mode and timing;
+  MCP cannot approve when `mcp_can_approve=false`; CSRF on approve/reject; end-to-end: MCP create → pending → web approve →
+  dry-run publish exactly once.
+
+### Acceptance criteria (v0.1.1)
+
+1. CI green (gofmt, vet, golangci-lint, `go test -race`) on every PR.
+2. Threads OAuth (code exchange, long-lived exchange, refresh, revoked → needs_reauth) and publishing (text, image,
+   carousel, container polling, error mapping, resume from state) covered by `httptest` fakes. No real API calls.
+3. Composer, API and MCP support Threads targets with live validation of the 500-char limit and `reply_control`.
+4. Review gate behaves as specified, including the end-to-end MCP → review → approve → publish-once test.
+5. Docs updated (README networks table, env/settings, `docs/threads-app.md`, MCP tool list).
