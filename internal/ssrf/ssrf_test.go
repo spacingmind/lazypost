@@ -128,7 +128,11 @@ func TestSSRFBlocksDNSRebinding(t *testing.T) {
 			}, nil
 		})
 		client := testClient(t, Options{Resolver: res})
-		_, err := client.Get("http://rebind.test:9/")
+		resp, err := client.Get("http://rebind.test:9/")
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("expected mixed DNS answers to be blocked")
+		}
 		if !errors.Is(err, ErrBlocked) {
 			t.Fatalf("expected ErrBlocked for mixed DNS answers, got %v", err)
 		}
@@ -142,7 +146,11 @@ func TestSSRFBlocksDNSRebinding(t *testing.T) {
 			return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}}, nil
 		})
 		client := testClient(t, Options{Resolver: res})
-		_, err := client.Get("http://evil.test:9/")
+		resp, err := client.Get("http://evil.test:9/")
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("expected private DNS answer to be blocked")
+		}
 		if !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), "10.1.2.3") {
 			t.Fatalf("expected ErrBlocked naming 10.1.2.3, got %v", err)
 		}
@@ -165,7 +173,7 @@ func TestSSRFBlocksDNSRebinding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request: %v", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(resp.Body)
 		if string(body) != "ok" {
 			t.Fatalf("body = %q, want ok", body)
@@ -191,7 +199,11 @@ func TestSSRFBlocksRedirectToPrivate(t *testing.T) {
 		// AllowPrivate lets the test reach the loopback server; link-local and
 		// metadata addresses remain blocked.
 		client := testClient(t, Options{AllowPrivate: true})
-		_, err := client.Get(srv.URL)
+		resp, err := client.Get(srv.URL)
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("expected redirect to metadata IP to be blocked")
+		}
 		if !errors.Is(err, ErrBlocked) {
 			t.Fatalf("expected redirect to metadata IP to be blocked, got %v", err)
 		}
@@ -207,7 +219,11 @@ func TestSSRFBlocksRedirectToPrivate(t *testing.T) {
 		defer srv.Close()
 
 		client := testClient(t, Options{AllowPrivate: true})
-		_, err := client.Get(srv.URL)
+		resp, err := client.Get(srv.URL)
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("expected redirect scheme rejection")
+		}
 		if !errors.Is(err, ErrInvalidURL) {
 			t.Fatalf("expected redirect scheme rejection, got %v", err)
 		}
@@ -223,7 +239,11 @@ func TestSSRFRedirectLimit(t *testing.T) {
 	defer srv.Close()
 
 	client := testClient(t, Options{AllowPrivate: true, MaxRedirects: 2})
-	_, err := client.Get(srv.URL)
+	resp, err := client.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected redirect limit error")
+	}
 	if !errors.Is(err, ErrTooManyRedirects) {
 		t.Fatalf("expected ErrTooManyRedirects, got %v", err)
 	}
@@ -264,7 +284,7 @@ func TestSSRFAllowsPublicHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	got, err := io.ReadAll(body)
 	if err != nil {
 		t.Fatalf("ReadAll: %v", err)
@@ -304,7 +324,7 @@ func TestSSRFSizeCap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Fetch: %v", err)
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		_, err = io.ReadAll(body)
 		if !errors.Is(err, ErrBodyTooLarge) {
 			t.Fatalf("expected ErrBodyTooLarge while streaming, got %v", err)
@@ -337,7 +357,7 @@ func TestSSRFIgnoresEnvProxy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request through guarded client: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "direct" {
 		t.Fatalf("body = %q, want direct", body)
@@ -377,7 +397,7 @@ func TestFetchValidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Fetch: %v", err)
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		n, err := io.Copy(io.Discard, body)
 		if err != nil {
 			t.Fatalf("Copy: %v", err)

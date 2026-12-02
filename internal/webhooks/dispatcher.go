@@ -213,7 +213,7 @@ func (d *Dispatcher) deliver(ctx context.Context, del Delivery) {
 		d.retry(ctx, del, 0, err.Error())
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {

@@ -137,7 +137,7 @@ func validateURL(raw string, schemes []string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		return fmt.Errorf("%w: %w", ErrInvalidURL, err)
 	}
 	if err := validateURLShape(u, schemes); err != nil {
 		return err
@@ -191,7 +191,7 @@ type guard struct {
 func (g *guard) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot split address %q: %v", ErrInvalidURL, address, err)
+		return nil, fmt.Errorf("%w: cannot split address %q: %w", ErrInvalidURL, address, err)
 	}
 	addrs, err := g.resolve(ctx, host)
 	if err != nil {
@@ -275,7 +275,7 @@ func (f *Fetcher) validate(rawURL string) error {
 	if f.allowPrivate {
 		u, err := url.Parse(rawURL)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidURL, err)
+			return fmt.Errorf("%w: %w", ErrInvalidURL, err)
 		}
 		return validateURLShape(u, []string{"http", "https"})
 	}
@@ -298,7 +298,7 @@ func fetch(ctx context.Context, client *http.Client, rawURL string, maxBytes int
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		return nil, "", fmt.Errorf("%w: %w", ErrInvalidURL, err)
 	}
 	req.Header.Set("User-Agent", "lazypost")
 	resp, err := client.Do(req)
@@ -397,6 +397,7 @@ func parseLegacyIPv4(host string) net.IP {
 	default:
 		return nil
 	}
+	//nolint:gosec // v is bounded to 32 bits by the cases above.
 	return net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
 }
 

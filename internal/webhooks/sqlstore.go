@@ -30,7 +30,7 @@ func (s *SQLStore) ListActiveWebhooksForEvent(ctx context.Context, event string)
 	if err != nil {
 		return nil, fmt.Errorf("webhooks: list active: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []WebhookRecord
 	for rows.Next() {
@@ -123,12 +123,8 @@ func (s *SQLStore) ClaimDueDeliveries(ctx context.Context, now time.Time, limit 
 	for i, id := range ids {
 		args[i] = id
 	}
-	detailRows, err := tx.QueryContext(ctx, `
-		SELECT d.id, d.webhook_id, d.event, d.payload, d.attempts, w.url, w.secret_enc
-		FROM webhook_deliveries d
-		JOIN webhooks w ON w.id = d.webhook_id
-		WHERE d.id IN (`+placeholders+`)
-		ORDER BY d.id`, args...)
+	query := "SELECT d.id, d.webhook_id, d.event, d.payload, d.attempts, w.url, w.secret_enc FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id WHERE d.id IN (" + placeholders + ") ORDER BY d.id" //nolint:gosec // placeholders is a generated list of "?" markers, not user input.
+	detailRows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("webhooks: claim details: %w", err)
 	}
