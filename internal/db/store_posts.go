@@ -205,12 +205,15 @@ func (s *Store) CancelNotPublishedTargets(ctx context.Context, postID int64) (in
 }
 
 // RetryFailedTargets re-queues every failed target for an immediate retry
-// (status scheduled, next_attempt_at = at). Attempts and last_error are kept
-// so the retry history stays visible. It returns how many targets flipped.
+// (status scheduled, next_attempt_at = at). A manual retry gets a fresh
+// attempt budget (attempts = 0; the scheduler's audit events keep the history)
+// so one transient error does not fail it again straight away; last_error is
+// kept until the next attempt overwrites it. Targets that already carry an
+// external id are never re-queued. It returns how many targets flipped.
 func (s *Store) RetryFailedTargets(ctx context.Context, postID int64, at time.Time) (int64, error) {
 	res, err := s.exec(ctx,
-		`UPDATE post_targets SET status = 'scheduled', next_attempt_at = ?, updated_at = ?
-		 WHERE post_id = ? AND status = 'failed'`, unix(at), unix(nowUTC()), postID)
+		`UPDATE post_targets SET status = 'scheduled', next_attempt_at = ?, attempts = 0, updated_at = ?
+		 WHERE post_id = ? AND status = 'failed' AND external_id = ''`, unix(at), unix(nowUTC()), postID)
 	if err != nil {
 		return 0, err
 	}

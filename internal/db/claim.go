@@ -160,15 +160,21 @@ type StaleTarget struct {
 }
 
 // RecoverStaleTargets handles publishing targets whose claim is older than
-// lease (the worker died). A target with resumable publish_state goes back to
-// scheduled; any other is failed with an explicit message, because the network
-// call may have succeeded and re-sending could duplicate the post.
-func (s *Store) RecoverStaleTargets(ctx context.Context, now time.Time, lease time.Duration) ([]StaleTarget, error) {
+// lease (the worker died). Re-sending is only safe when the network itself
+// deduplicates it, so a target goes back to scheduled ONLY if it is an
+// Instagram target with resumable container state (media_publish on an already
+// published container is rejected by Meta, never duplicated) and it still has
+// attempts left. Every other target is failed with an explicit message: for X
+// and Facebook the state only records uploaded media, it says nothing about
+// whether the final post call went through, so resuming could publish twice.
+func (s *Store) RecoverStaleTargets(ctx context.Context, now time.Time, lease time.Duration, maxAttempts int) ([]StaleTarget, error) {
 	var out []StaleTarget
 	err := s.WithTx(ctx, func(tx *Store) error {
 		rows, err := tx.query(ctx, `
-			SELECT id, post_id, publish_state != '' FROM post_targets
-			WHERE status = 'publishing' AND claimed_at IS NOT NULL AND claimed_at <= ?`, unix(now.Add(-lease)))
+			SELECT t.id, t.post_id, (t.publish_state != '' AND c.network = 'instagram' AND t.attempts < ?)
+			FROM post_targets t JOIN channels c ON c.id = t.channel_id
+			WHERE t.status = 'publishing' AND t.claimed_at IS NOT NULL AND t.claimed_at <= ?`,
+			maxAttempts, unix(now.Add(-lease)))
 		if err != nil {
 			return err
 		}
