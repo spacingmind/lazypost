@@ -4,6 +4,7 @@
 <ul>
   <li>{{if .Data.XEnabled}}<a href="/oauth/x/start">Connect X</a>{{else}}X is not configured (disabled).{{end}}</li>
   <li>{{if .Data.MetaEnabled}}<a href="/oauth/meta/start">Connect Facebook Pages &amp; Instagram</a>{{else}}Meta is not configured (disabled).{{end}}</li>
+  <li>{{if .Data.ThreadsEnabled}}<a href="/oauth/threads/start">Connect Threads</a>{{else}}Threads is not configured (disabled).{{end}}</li>
 </ul>
-<p class="hint">Redirect URIs registered at the provider must match <code>{{.BaseURL}}/oauth/x/callback</code> and <code>{{.BaseURL}}/oauth/meta/callback</code>.</p>
+<p class="hint">Redirect URIs registered at the provider must match <code>{{.BaseURL}}/oauth/x/callback</code>, <code>{{.BaseURL}}/oauth/meta/callback</code> and <code>{{.BaseURL}}/oauth/threads/callback</code>.</p>
 {{end}}

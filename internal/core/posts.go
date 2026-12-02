@@ -188,7 +188,7 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 		}
 		inputs := make([]TargetInput, len(cur.Targets))
 		for i, t := range cur.Targets {
-			inputs[i] = TargetInput{ChannelID: t.ChannelID, Text: t.TextOverride}
+			inputs[i] = TargetInput{ChannelID: t.ChannelID, Text: t.TextOverride, ReplyControl: t.ReplyControl}
 		}
 		if in.Targets != nil {
 			inputs = *in.Targets
@@ -538,6 +538,7 @@ func plansToTargets(postID int64, plans []targetPlan) []domain.Target {
 			PostID:        postID,
 			ChannelID:     p.channel.ID,
 			TextOverride:  p.textOverride,
+			ReplyControl:  p.replyControl,
 			Status:        st,
 			NextAttemptAt: p.nextAt,
 		}

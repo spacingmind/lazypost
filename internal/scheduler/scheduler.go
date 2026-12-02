@@ -256,6 +256,9 @@ func (s *Scheduler) attempt(ctx context.Context, c db.ClaimedTarget) (ch domain.
 		Text:    textFor(post, c),
 		Media:   s.mediaItems(post),
 		State:   stateBytes(c.PublishState),
+		// reply_control comes from the post's stored target; it is ignored by
+		// every network but Threads.
+		ReplyControl: replyControlFor(post, c.TargetID),
 	}
 	res, err = pub.Publish(ctx, req)
 	if err == nil {
@@ -362,6 +365,16 @@ func textFor(post domain.Post, c db.ClaimedTarget) string {
 		return *c.TextOverride
 	}
 	return post.BaseText
+}
+
+// replyControlFor returns the stored reply_control of the claimed target.
+func replyControlFor(post domain.Post, targetID int64) string {
+	for _, t := range post.Targets {
+		if t.ID == targetID {
+			return t.ReplyControl
+		}
+	}
+	return ""
 }
 
 func (s *Scheduler) mediaItems(post domain.Post) []networks.MediaItem {

@@ -81,6 +81,7 @@ func New(d Deps) (http.Handler, error) {
 	s.registerComposer(pages)
 	s.registerPosts(pages)
 	s.registerCalendar(pages)
+	s.registerReview(pages)
 	pages.HandleFunc("/", s.notFound)
 
 	static, err := fs.Sub(assets, "static")

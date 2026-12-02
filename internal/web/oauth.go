@@ -23,8 +23,9 @@ import (
 const oauthStateTTL = 10 * time.Minute
 
 type oauthInfoData struct {
-	XEnabled    bool
-	MetaEnabled bool
+	XEnabled       bool
+	MetaEnabled    bool
+	ThreadsEnabled bool
 }
 
 func (s *Server) registerOAuth(mux *http.ServeMux) {
@@ -35,14 +36,16 @@ func (s *Server) registerOAuth(mux *http.ServeMux) {
 
 func (s *Server) oauthInfoPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "oauth.html", "Connect a channel", "channels", oauthInfoData{
-		XEnabled:    s.Registry.Connectors[domain.NetworkX] != nil,
-		MetaEnabled: s.Registry.Connectors[domain.NetworkFacebookPage] != nil,
+		XEnabled:       s.Registry.Connectors[domain.NetworkX] != nil,
+		MetaEnabled:    s.Registry.Connectors[domain.NetworkFacebookPage] != nil,
+		ThreadsEnabled: s.Registry.Connectors[domain.NetworkThreads] != nil,
 	})
 }
 
 // resolveConnector maps the URL key to a domain network and a configured
 // connector. Meta login is registered under facebook_page because it yields
-// both Facebook Pages and linked Instagram accounts.
+// both Facebook Pages and linked Instagram accounts. Threads has its own
+// login (threads.net) and callback.
 func (s *Server) resolveConnector(key string) (domain.Network, networks.Connector, bool) {
 	var net domain.Network
 	switch key {
@@ -50,6 +53,8 @@ func (s *Server) resolveConnector(key string) (domain.Network, networks.Connecto
 		net = domain.NetworkX
 	case "meta":
 		net = domain.NetworkFacebookPage
+	case "threads":
+		net = domain.NetworkThreads
 	default:
 		return "", nil, false
 	}

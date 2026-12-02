@@ -23,6 +23,8 @@ var allPostStatuses = []domain.PostStatus{
 	domain.PostPartiallyFailed,
 	domain.PostFailed,
 	domain.PostCanceled,
+	domain.PostPendingReview,
+	domain.PostRejected,
 }
 
 // requirePost wraps a handler and rejects non-POST methods with 405 Method Not Allowed.

@@ -713,3 +713,46 @@ func TestAPIApproveAndReject(t *testing.T) {
 		wantStatus(t, serve(h, req), http.StatusUnauthorized)
 	}
 }
+
+func TestAPITargetReplyControl(t *testing.T) {
+	var captured core.CreatePostInput
+	svc := &fakeService{
+		createPostFn: func(_ context.Context, in core.CreatePostInput) (domain.Post, error) {
+			captured = in
+			return domain.Post{
+				ID: 5, Status: domain.PostDraft, BaseText: "hi",
+				Targets: []domain.Target{
+					{ID: 1, ChannelID: 7, Status: domain.TargetPending, ReplyControl: "accounts_you_follow"},
+					{ID: 2, ChannelID: 8, Status: domain.TargetPending},
+				},
+			}, nil
+		},
+	}
+	h := testHandler(t, svc, Options{})
+	rr := serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts", map[string]any{
+		"text": "hi", "mode": "draft",
+		"targets": []map[string]any{{"channel_id": 7, "reply_control": "accounts_you_follow"}, {"channel_id": 8}},
+	}))
+	wantStatus(t, rr, http.StatusCreated)
+	if len(captured.Targets) != 2 || captured.Targets[0].ReplyControl != "accounts_you_follow" || captured.Targets[1].ReplyControl != "" {
+		t.Fatalf("targets input: %+v", captured.Targets)
+	}
+	var raw struct {
+		Targets []map[string]any `json:"targets"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw.Targets[0]["reply_control"] != "accounts_you_follow" {
+		t.Errorf("response target 0: %v", raw.Targets[0])
+	}
+	if _, present := raw.Targets[1]["reply_control"]; present {
+		t.Errorf("an unset reply_control must be omitted: %v", raw.Targets[1])
+	}
+
+	// The OpenAPI document describes it on both request and response schemas.
+	rr = serve(h, httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil))
+	if !strings.Contains(rr.Body.String(), `"reply_control"`) {
+		t.Errorf("openapi.json does not mention reply_control (status %d)", rr.Code)
+	}
+}

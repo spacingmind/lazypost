@@ -40,6 +40,9 @@ type composerChannelView struct {
 	OverrideText string
 	OpenOverride bool
 	Errors       []string
+	// Threads only: the optional reply_control select.
+	IsThreads    bool
+	ReplyControl string
 }
 
 type composerLabelView struct {
@@ -78,6 +81,7 @@ type composerPreviewView struct {
 
 type composerPageData struct {
 	EditID         int64
+	EditPending    bool // the post being edited is waiting for review
 	BaseText       string
 	Channels       []composerChannelView
 	Labels         []composerLabelView
@@ -116,6 +120,8 @@ func networkDisplayName(n domain.Network) string {
 		return "Instagram"
 	case domain.NetworkFacebookPage:
 		return "Facebook Page"
+	case domain.NetworkThreads:
+		return "Threads"
 	default:
 		return string(n)
 	}
@@ -173,8 +179,10 @@ func (s *Server) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 		baseText       string
 		selectedCh     = map[int64]bool{}
 		overrides      = map[int64]string{}
+		replyControls  = map[int64]string{}
 		selectedLabels = map[int64]bool{}
 		mediaList      []domain.Media
+		editPending    bool
 		scheduledLocal string
 	)
 
@@ -198,9 +206,11 @@ func (s *Server) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		editID = post.ID
+		editPending = post.Status == domain.PostPendingReview
 		baseText = post.BaseText
 		for _, t := range post.Targets {
 			selectedCh[t.ChannelID] = true
+			replyControls[t.ChannelID] = t.ReplyControl
 			if t.TextOverride != nil {
 				overrides[t.ChannelID] = *t.TextOverride
 			}
@@ -214,11 +224,12 @@ func (s *Server) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data, err := s.buildComposerData(r.Context(), editID, baseText, selectedCh, overrides, selectedLabels, mediaList, scheduledLocal, tz, nil, nil)
+	data, err := s.buildComposerData(r.Context(), editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaList, scheduledLocal, tz, nil, nil)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
+	data.EditPending = editPending
 	title := "Compose"
 	if editID > 0 {
 		title = "Edit post"
@@ -253,6 +264,7 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 
 	selectedCh := map[int64]bool{}
 	overrides := map[int64]string{}
+	replyControls := map[int64]string{}
 	var targetInputs []core.TargetInput
 	var targetChannelIDs []int64
 	for _, rawID := range r.Form["channel_ids"] {
@@ -268,7 +280,9 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 			v := ov
 			ovPtr = &v
 		}
-		targetInputs = append(targetInputs, core.TargetInput{ChannelID: cid, Text: ovPtr})
+		rc := strings.TrimSpace(r.FormValue("reply_control_" + strconv.FormatInt(cid, 10)))
+		replyControls[cid] = rc
+		targetInputs = append(targetInputs, core.TargetInput{ChannelID: cid, Text: ovPtr, ReplyControl: rc})
 		targetChannelIDs = append(targetChannelIDs, cid)
 	}
 
@@ -293,7 +307,15 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var mode core.PostMode
+	keepMode := false // save edits without changing the mode (post waiting for review)
 	switch action {
+	case "save":
+		if editID <= 0 {
+			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
+				domain.NewValidationError("mode", "choose an action: publish now, schedule, add to queue, or save draft"))
+			return
+		}
+		keepMode = true
 	case "now":
 		mode = core.ModeNow
 	case "schedule":
@@ -303,7 +325,7 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 	case "draft":
 		mode = core.ModeDraft
 	default:
-		s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
+		s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
 			domain.NewValidationError("mode", "choose an action: publish now, schedule, add to queue, or save draft"))
 		return
 	}
@@ -312,7 +334,7 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 	if mode == core.ModeSchedule && scheduledLocal != "" {
 		parsed, err := parseLocalDateTime(scheduledLocal, loc)
 		if err != nil {
-			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
+			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
 				domain.NewValidationError("scheduled_at", "enter a valid date and time"))
 			return
 		}
@@ -328,13 +350,17 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 		tCopy := targetInputs
 		mCopy := mediaIDs
 		lCopy := labelIDs
-		modeCopy := mode
+		var modePtr *core.PostMode
+		if !keepMode {
+			modeCopy := mode
+			modePtr = &modeCopy
+		}
 		post, err = s.Service.UpdatePost(r.Context(), editID, core.UpdatePostInput{
 			Text:        &baseText,
 			Targets:     &tCopy,
 			MediaIDs:    &mCopy,
 			LabelIDs:    &lCopy,
-			Mode:        &modeCopy,
+			Mode:        modePtr,
 			ScheduledAt: scheduledAt,
 		})
 	} else {
@@ -351,7 +377,7 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ve *domain.ValidationError
 		if errors.As(err, &ve) {
-			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs, ve)
+			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs, ve)
 			return
 		}
 		if errors.Is(err, domain.ErrConflict) {
@@ -399,12 +425,12 @@ func parseLocalDateTime(raw string, loc *time.Location) (time.Time, error) {
 func (s *Server) renderComposeValidationError(
 	w http.ResponseWriter, r *http.Request,
 	editID int64, baseText string,
-	selectedCh map[int64]bool, overrides map[int64]string, selectedLabels map[int64]bool,
+	selectedCh map[int64]bool, overrides, replyControls map[int64]string, selectedLabels map[int64]bool,
 	mediaIDs []int64, scheduledLocal, tz string,
 	targetChannelIDs []int64, ve *domain.ValidationError,
 ) {
 	mediaList := s.loadMediaByIDs(r.Context(), mediaIDs)
-	data, err := s.buildComposerData(r.Context(), editID, baseText, selectedCh, overrides, selectedLabels, mediaList, scheduledLocal, tz, targetChannelIDs, ve)
+	data, err := s.buildComposerData(r.Context(), editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaList, scheduledLocal, tz, targetChannelIDs, ve)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -433,6 +459,7 @@ func (s *Server) buildComposerData(
 	baseText string,
 	selectedCh map[int64]bool,
 	overrides map[int64]string,
+	replyControls map[int64]string,
 	selectedLabels map[int64]bool,
 	mediaList []domain.Media,
 	scheduledLocal, tz string,
@@ -492,6 +519,8 @@ func (s *Server) buildComposerData(
 			OverrideText: ov,
 			OpenOverride: ov != "" || len(errs) > 0,
 			Errors:       errs,
+			IsThreads:    ch.Network == domain.NetworkThreads,
+			ReplyControl: replyControls[ch.ID],
 		})
 	}
 
@@ -601,12 +630,7 @@ func buildPreview(channels []domain.Channel, baseText string, overrides map[int6
 			text = ov
 		}
 		lim := domain.Limits(ch.Network)
-		var used int
-		if ch.Network == domain.NetworkX {
-			used = domain.XWeightedLength(text)
-		} else {
-			used = utf8.RuneCountInString(text)
-		}
+		used := textLength(ch.Network, text)
 		errs := domain.ValidateForNetwork(ch.Network, text, media)
 		keys := make([]string, 0, len(errs))
 		for k := range errs {
@@ -759,4 +783,18 @@ func (s *Server) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = io.Copy(w, rc)
+}
+
+// textLength counts text the way the network's limit does: X by weighted
+// characters, Threads by characters with emojis as UTF-8 bytes, everything
+// else by code points.
+func textLength(n domain.Network, text string) int {
+	switch n {
+	case domain.NetworkX:
+		return domain.XWeightedLength(text)
+	case domain.NetworkThreads:
+		return domain.ThreadsTextLength(text)
+	default:
+		return utf8.RuneCountInString(text)
+	}
 }

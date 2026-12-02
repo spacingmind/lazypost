@@ -146,6 +146,10 @@ func TestMigrationsKeepChildRows(t *testing.T) {
 	if err := d.QueryRowContext(ctx, `SELECT status, requested_mode FROM posts WHERE id = 7`).Scan(&status, &mode); err != nil || status != "scheduled" || mode != "" {
 		t.Fatalf("migrated post: %q %q %v", status, mode, err)
 	}
+	var replyControl string
+	if err := d.QueryRowContext(ctx, `SELECT reply_control FROM post_targets WHERE id = 3`).Scan(&replyControl); err != nil || replyControl != "" {
+		t.Fatalf("an existing target must get reply_control '' (omit): %q %v", replyControl, err)
+	}
 	var bad int
 	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&bad); err != nil || bad != 0 {
 		t.Fatalf("foreign_key_check reports %d violations (err %v)", bad, err)

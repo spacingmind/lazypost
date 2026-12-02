@@ -195,3 +195,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   .composer-actions .btn { width: 100%; text-align: center; }
   .media-item { flex-wrap: wrap; }
 }
+
+/* Review queue */
+.nav-badge { display: inline-block; min-width: 1.25rem; padding: 0 .4rem; margin-left: .2rem; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: .75rem; font-weight: 700; text-align: center; }
+.review-list { display: grid; gap: var(--gap); }
+.review-card .review-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-preview { border-top: 1px solid var(--border); padding-top: .5rem; margin-top: .5rem; }
+.review-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; }
+.reply-control { margin-top: .5rem; }

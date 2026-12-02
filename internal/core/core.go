@@ -24,8 +24,9 @@ const (
 
 // TargetInput selects a channel and an optional per-channel text.
 type TargetInput struct {
-	ChannelID int64
-	Text      *string // nil = use base text
+	ChannelID    int64
+	Text         *string // nil = use base text
+	ReplyControl string  // Threads only: everyone | accounts_you_follow | mentioned_only; "" = omit
 }
 
 // CreatePostInput creates a post. Validation (network limits, media rules,

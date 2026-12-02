@@ -126,6 +126,7 @@ func newRealServer(t *testing.T, configure func(*testEnv)) (*httptest.Server, *t
 	if env.Connector != nil {
 		reg.Connectors[domain.NetworkX] = env.Connector
 		reg.Connectors[domain.NetworkFacebookPage] = env.Connector
+		reg.Connectors[domain.NetworkThreads] = env.Connector
 	}
 	h, err := New(Deps{
 		Service: svc, Store: st, Box: box, Cfg: cfg, Registry: reg,

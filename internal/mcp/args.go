@@ -45,44 +45,48 @@ func decodeArgs(raw json.RawMessage, dst any) *argumentError {
 }
 
 type createArgs struct {
-	Text           *string           `json:"text"`
-	ChannelIDs     []int64           `json:"channel_ids"`
-	PerChannelText map[string]string `json:"per_channel_text"`
-	MediaIDs       []int64           `json:"media_ids"`
-	LabelIDs       []int64           `json:"label_ids"`
-	IdempotencyKey string            `json:"idempotency_key"`
+	Text                   *string           `json:"text"`
+	ChannelIDs             []int64           `json:"channel_ids"`
+	PerChannelText         map[string]string `json:"per_channel_text"`
+	PerChannelReplyControl map[string]string `json:"per_channel_reply_control"`
+	MediaIDs               []int64           `json:"media_ids"`
+	LabelIDs               []int64           `json:"label_ids"`
+	IdempotencyKey         string            `json:"idempotency_key"`
 }
 
 type scheduleArgs struct {
-	PostID         *int64             `json:"post_id"`
-	Text           *string            `json:"text"`
-	ChannelIDs     *[]int64           `json:"channel_ids"`
-	PerChannelText *map[string]string `json:"per_channel_text"`
-	MediaIDs       *[]int64           `json:"media_ids"`
-	LabelIDs       *[]int64           `json:"label_ids"`
-	IdempotencyKey string             `json:"idempotency_key"`
-	ScheduledAt    *string            `json:"scheduled_at"`
-	PublishNow     *bool              `json:"publish_now"`
+	PostID                 *int64             `json:"post_id"`
+	Text                   *string            `json:"text"`
+	ChannelIDs             *[]int64           `json:"channel_ids"`
+	PerChannelText         *map[string]string `json:"per_channel_text"`
+	PerChannelReplyControl *map[string]string `json:"per_channel_reply_control"`
+	MediaIDs               *[]int64           `json:"media_ids"`
+	LabelIDs               *[]int64           `json:"label_ids"`
+	IdempotencyKey         string             `json:"idempotency_key"`
+	ScheduledAt            *string            `json:"scheduled_at"`
+	PublishNow             *bool              `json:"publish_now"`
 }
 
 type queueArgs struct {
-	PostID         *int64            `json:"post_id"`
-	Text           *string           `json:"text"`
-	ChannelIDs     []int64           `json:"channel_ids"`
-	PerChannelText map[string]string `json:"per_channel_text"`
-	MediaIDs       []int64           `json:"media_ids"`
-	LabelIDs       []int64           `json:"label_ids"`
-	IdempotencyKey string            `json:"idempotency_key"`
+	PostID                 *int64            `json:"post_id"`
+	Text                   *string           `json:"text"`
+	ChannelIDs             []int64           `json:"channel_ids"`
+	PerChannelText         map[string]string `json:"per_channel_text"`
+	PerChannelReplyControl map[string]string `json:"per_channel_reply_control"`
+	MediaIDs               []int64           `json:"media_ids"`
+	LabelIDs               []int64           `json:"label_ids"`
+	IdempotencyKey         string            `json:"idempotency_key"`
 }
 
 type updateArgs struct {
-	PostID         *int64             `json:"post_id"`
-	Text           *string            `json:"text"`
-	ChannelIDs     *[]int64           `json:"channel_ids"`
-	PerChannelText *map[string]string `json:"per_channel_text"`
-	MediaIDs       *[]int64           `json:"media_ids"`
-	LabelIDs       *[]int64           `json:"label_ids"`
-	ScheduledAt    *string            `json:"scheduled_at"`
+	PostID                 *int64             `json:"post_id"`
+	Text                   *string            `json:"text"`
+	ChannelIDs             *[]int64           `json:"channel_ids"`
+	PerChannelText         *map[string]string `json:"per_channel_text"`
+	PerChannelReplyControl *map[string]string `json:"per_channel_reply_control"`
+	MediaIDs               *[]int64           `json:"media_ids"`
+	LabelIDs               *[]int64           `json:"label_ids"`
+	ScheduledAt            *string            `json:"scheduled_at"`
 }
 
 type listPostsArgs struct {
@@ -141,10 +145,11 @@ func requiredPostID(args *postIDArgs) (int64, *argumentError) {
 	return *args.PostID, nil
 }
 
-// buildTargets turns channel_ids plus an optional per-channel text map into
-// core.TargetInput values. Every per_channel_text key must name a channel in
-// channel_ids, so a typo is reported instead of silently ignored.
-func buildTargets(ids []int64, per map[string]string) ([]core.TargetInput, *argumentError) {
+// buildTargets turns channel_ids plus the optional per-channel text and
+// reply_control maps into core.TargetInput values. Every map key must name a
+// channel in channel_ids, so a typo is reported instead of silently ignored.
+// The reply_control values themselves are validated by the service.
+func buildTargets(ids []int64, perText, perReply map[string]string) ([]core.TargetInput, *argumentError) {
 	if len(ids) == 0 {
 		return nil, argError("channel_ids is required and must contain at least one channel id")
 	}
@@ -155,19 +160,25 @@ func buildTargets(ids []int64, per map[string]string) ([]core.TargetInput, *argu
 		}
 		seen[id] = struct{}{}
 	}
-	for key := range per {
-		id, err := strconv.ParseInt(key, 10, 64)
-		if err != nil {
-			return nil, argError("per_channel_text key %q is not a channel id", key)
-		}
-		if _, ok := seen[id]; !ok {
-			return nil, argError("per_channel_text key %q is not present in channel_ids", key)
+	for _, m := range []struct {
+		name string
+		keys map[string]string
+	}{{"per_channel_text", perText}, {"per_channel_reply_control", perReply}} {
+		for key := range m.keys {
+			id, err := strconv.ParseInt(key, 10, 64)
+			if err != nil {
+				return nil, argError("%s key %q is not a channel id", m.name, key)
+			}
+			if _, ok := seen[id]; !ok {
+				return nil, argError("%s key %q is not present in channel_ids", m.name, key)
+			}
 		}
 	}
 	out := make([]core.TargetInput, 0, len(ids))
 	for _, id := range ids {
-		t := core.TargetInput{ChannelID: id}
-		if text, ok := per[strconv.FormatInt(id, 10)]; ok {
+		key := strconv.FormatInt(id, 10)
+		t := core.TargetInput{ChannelID: id, ReplyControl: perReply[key]}
+		if text, ok := perText[key]; ok {
 			t.Text = stringPtr(text)
 		}
 		out = append(out, t)
