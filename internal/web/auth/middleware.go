@@ -51,7 +51,7 @@ func sessionCookieName(cfg *config.Config) string {
 }
 
 func newSessionCookie(cfg *config.Config, token string) *http.Cookie {
-	return &http.Cookie{
+	return &http.Cookie{ //nolint:gosec // Secure tracks the BaseURL scheme; HTTP dev deployments need it false
 		Name:     sessionCookieName(cfg),
 		Value:    token,
 		Path:     "/",
@@ -63,14 +63,14 @@ func newSessionCookie(cfg *config.Config, token string) *http.Cookie {
 }
 
 func clearSessionCookie(cfg *config.Config) *http.Cookie {
-	c := newSessionCookie(cfg, "")
+	c := newSessionCookie(cfg, "") //nolint:gosec // deletion cookie inherits the correctly configured flags
 	c.MaxAge = -1
 	c.Expires = time.Unix(1, 0).UTC()
 	return c
 }
 
 func newLoginCSRFCookie(cfg *config.Config, value string) *http.Cookie {
-	return &http.Cookie{
+	return &http.Cookie{ //nolint:gosec // Secure tracks the BaseURL scheme; HTTP dev deployments need it false
 		Name:     LoginCSRFCookieName,
 		Value:    value,
 		Path:     "/",
