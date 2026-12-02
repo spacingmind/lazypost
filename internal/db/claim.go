@@ -171,7 +171,7 @@ func (s *Store) RecoverStaleTargets(ctx context.Context, now time.Time, lease ti
 	var out []StaleTarget
 	err := s.WithTx(ctx, func(tx *Store) error {
 		rows, err := tx.query(ctx, `
-			SELECT t.id, t.post_id, (t.publish_state != '' AND c.network = 'instagram' AND t.attempts < ?)
+			SELECT t.id, t.post_id, (t.publish_state != '' AND c.network IN ('instagram', 'threads') AND t.attempts < ?)
 			FROM post_targets t JOIN channels c ON c.id = t.channel_id
 			WHERE t.status = 'publishing' AND t.claimed_at IS NOT NULL AND t.claimed_at <= ?`,
 			maxAttempts, unix(now.Add(-lease)))

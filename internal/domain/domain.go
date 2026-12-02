@@ -15,10 +15,11 @@ const (
 	NetworkX            Network = "x"
 	NetworkFacebookPage Network = "facebook_page"
 	NetworkInstagram    Network = "instagram"
+	NetworkThreads      Network = "threads"
 )
 
 func (n Network) Valid() bool {
-	return n == NetworkX || n == NetworkFacebookPage || n == NetworkInstagram
+	return n == NetworkX || n == NetworkFacebookPage || n == NetworkInstagram || n == NetworkThreads
 }
 
 // ChannelStatus is the connection state of a channel.

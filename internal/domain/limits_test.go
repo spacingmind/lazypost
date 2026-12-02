@@ -19,6 +19,7 @@ func TestLimits(t *testing.T) {
 		{NetworkX, 280, 4},
 		{NetworkInstagram, 2200, 10},
 		{NetworkFacebookPage, 63206, 10},
+		{NetworkThreads, 500, 20},
 	} {
 		l := Limits(tc.n)
 		if l.MaxText != tc.maxText || l.MaxImages != tc.maxImages {
@@ -163,6 +164,78 @@ func TestFacebookTextLimit(t *testing.T) {
 	}
 	if f := ValidateForNetwork(NetworkFacebookPage, "", []Media{mkMedia("image/tiff", 1)}); len(f) != 1 || f["media[0]"] == "" {
 		t.Fatalf("bad mime: got %v", f)
+	}
+}
+
+func TestThreadsTextLimitCharacters(t *testing.T) {
+	// Threads allows 500 characters; ASCII letters count one each.
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("a", 500), nil); len(f) != 0 {
+		t.Fatalf("500 characters: got %v", f)
+	}
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("a", 501), nil); len(f) != 1 || f["text"] == "" {
+		t.Fatalf("501 characters: got %v", f)
+	}
+	if got := ThreadsTextLength(strings.Repeat("a", 500)); got != 500 {
+		t.Fatalf("ThreadsTextLength = %d, want 500", got)
+	}
+	// No URL shortening: a long URL counts every character.
+	longURL := "https://example.com/" + strings.Repeat("x", 490)
+	if got := ThreadsTextLength(longURL); got != len(longURL) {
+		t.Fatalf("URL length = %d, want %d", got, len(longURL))
+	}
+}
+
+func TestThreadsVietnameseTextLimit(t *testing.T) {
+	// ế (U+1EBF) is three UTF-8 bytes but one character to Threads.
+	if got := ThreadsTextLength("ế"); got != 1 {
+		t.Fatalf("ThreadsTextLength(ế) = %d, want 1", got)
+	}
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("ế", 500), nil); len(f) != 0 {
+		t.Fatalf("500 Vietnamese characters: got %v", f)
+	}
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("ế", 501), nil); len(f) != 1 || f["text"] == "" {
+		t.Fatalf("501 Vietnamese characters: got %v", f)
+	}
+}
+
+func TestThreadsEmojiCountsAsUTF8Bytes(t *testing.T) {
+	// 🚀 is one code point, four UTF-8 bytes, and costs four characters.
+	if got := ThreadsTextLength("\U0001F680"); got != 4 {
+		t.Fatalf("ThreadsTextLength(rocket) = %d, want 4", got)
+	}
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("a", 496)+"\U0001F680", nil); len(f) != 0 {
+		t.Fatalf("496 letters + emoji (500): got %v", f)
+	}
+	if f := ValidateForNetwork(NetworkThreads, strings.Repeat("a", 497)+"\U0001F680", nil); len(f) != 1 || f["text"] == "" {
+		t.Fatalf("497 letters + emoji (501): got %v", f)
+	}
+}
+
+func TestThreadsCarouselLimit(t *testing.T) {
+	if f := ValidateForNetwork(NetworkThreads, "", nil); len(f) != 1 || f["text"] == "" {
+		t.Fatalf("text post without text: got %v", f)
+	}
+	if f := ValidateForNetwork(NetworkThreads, "text", nil); len(f) != 0 {
+		t.Fatalf("text-only post: got %v", f)
+	}
+	for _, n := range []int{1, 2, 20} {
+		media := make([]Media, n)
+		for i := range media {
+			media[i] = mkMedia("image/jpeg", 100)
+		}
+		if f := ValidateForNetwork(NetworkThreads, "caption", media); len(f) != 0 {
+			t.Fatalf("%d images: got %v", n, f)
+		}
+	}
+	tooMany := make([]Media, 21)
+	for i := range tooMany {
+		tooMany[i] = mkMedia("image/jpeg", 100)
+	}
+	if f := ValidateForNetwork(NetworkThreads, "caption", tooMany); len(f) != 1 || f["media"] == "" {
+		t.Fatalf("21 images: got %v", f)
+	}
+	if f := ValidateForNetwork(NetworkThreads, "", []Media{mkMedia("image/gif", 100)}); len(f) != 1 || f["media[0]"] == "" {
+		t.Fatalf("gif image: got %v", f)
 	}
 }
 

@@ -33,3 +33,9 @@ func TestNetworkValid(t *testing.T) {
 		t.Fatal("Network.Valid misbehaves")
 	}
 }
+
+func TestThreadsNetworkValid(t *testing.T) {
+	if !NetworkThreads.Valid() {
+		t.Fatal("NetworkThreads must be valid")
+	}
+}

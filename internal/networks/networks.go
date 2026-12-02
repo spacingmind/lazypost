@@ -37,6 +37,9 @@ type PublishRequest struct {
 	Tokens  Tokens
 	Text    string
 	Media   []MediaItem
+	// ReplyControl restricts who can reply to a published post. Empty means
+	// omit the parameter and use the network's default.
+	ReplyControl string
 	// State is opaque, client-owned resume state from a previous attempt (e.g. Instagram
 	// container ids). Clients return an updated State in PublishResult or in *Error.State
 	// so a retry continues instead of duplicating work.

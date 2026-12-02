@@ -48,6 +48,7 @@ func Registry(logger *slog.Logger) networks.Registry {
 			domain.NetworkX:            p,
 			domain.NetworkFacebookPage: p,
 			domain.NetworkInstagram:    p,
+			domain.NetworkThreads:      p,
 		},
 		Connectors: map[domain.Network]networks.Connector{},
 	}
