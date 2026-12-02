@@ -1,0 +1,53 @@
+services:
+  lazypost:
+    build: .
+
+    # Default binds all interfaces. For local-only access change this to:
+    #   - "127.0.0.1:8080:8080"
+    # For LAN or Tailscale access keep 8080:8080 but put TLS in front and set
+    # LAZYPOST_BASE_URL to the exact URL browsers and OAuth providers use.
+    # See README "Exposing lazypost" for Tailscale serve/funnel and Caddy.
+    ports:
+      - "8080:8080"
+
+    # The master key is mandatory; Compose refuses to start if it is unset.
+    environment:
+      LAZYPOST_MASTER_KEY: ${LAZYPOST_MASTER_KEY:?set LAZYPOST_MASTER_KEY}
+      LAZYPOST_ADMIN_PASSWORD: ${LAZYPOST_ADMIN_PASSWORD:-}
+      LAZYPOST_BASE_URL: ${LAZYPOST_BASE_URL:-http://localhost:8080}
+      # Optional: uncomment and set in your shell (or use env_file below).
+      # LAZYPOST_PUBLIC_MEDIA_BASE_URL: ${LAZYPOST_PUBLIC_MEDIA_BASE_URL:-}
+      # LAZYPOST_X_CLIENT_ID: ${LAZYPOST_X_CLIENT_ID:-}
+      # LAZYPOST_X_CLIENT_SECRET: ${LAZYPOST_X_CLIENT_SECRET:-}
+      # LAZYPOST_META_APP_ID: ${LAZYPOST_META_APP_ID:-}
+      # LAZYPOST_META_APP_SECRET: ${LAZYPOST_META_APP_SECRET:-}
+
+    # Instead of exporting individual variables, keep them in an untracked
+    # .env file and uncomment this block:
+    # env_file:
+    #   - .env
+
+    volumes:
+      - lazypost-data:/data
+
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test: ["CMD", "/lazypost", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    # Example resource ceiling; adjust to taste.
+    # mem_limit: 128m
+
+volumes:
+  lazypost-data:
