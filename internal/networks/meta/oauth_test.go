@@ -205,3 +205,23 @@ func TestMetaExchangeReturnsPagesAndInstagram(t *testing.T) {
 		t.Errorf("accounts[3] = id %q handle %q avatar %q", page3.ExternalID, page3.Handle, page3.AvatarURL)
 	}
 }
+
+// TestMetaPagingRejectsSchemeDowngradeAndOtherHosts: paging links carry the
+// access token, so they are only followed on the same host with the same scheme.
+func TestMetaPagingRejectsSchemeDowngradeAndOtherHosts(t *testing.T) {
+	c := New(Options{AppID: "a", AppSecret: "s", GraphBaseURL: "https://graph.example.test"})
+	for raw, want := range map[string]bool{
+		"https://graph.example.test/v23.0/me/accounts?after=x": true,
+		"HTTPS://graph.example.test/v23.0/me/accounts?after=x": true,
+		"http://graph.example.test/v23.0/me/accounts?after=x":  false, // downgrade
+		"https://evil.example.test/v23.0/me/accounts?after=x":  false,
+		"https://graph.example.test.evil.test/me/accounts":     false,
+		"ftp://graph.example.test/x":                           false,
+		"//graph.example.test/v23.0/me/accounts":               false,
+		"":                                                     false,
+	} {
+		if _, ok := c.sameHostURL(raw); ok != want {
+			t.Errorf("sameHostURL(%q) = %v, want %v", raw, ok, want)
+		}
+	}
+}

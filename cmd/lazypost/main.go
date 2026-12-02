@@ -12,6 +12,10 @@ import (
 
 	"github.com/spacingmind/lazypost/internal/config"
 	"github.com/spacingmind/lazypost/internal/db"
+
+	// Embed the IANA timezone database (about 450 KB) so channel timezones and
+	// queue slots work in minimal images and hosts without system zoneinfo.
+	_ "time/tzdata"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".

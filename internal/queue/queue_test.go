@@ -236,3 +236,48 @@ func TestQueueFindsSlotWithin366Days(t *testing.T) {
 		t.Fatalf("slot %v is before after %v", got, after)
 	}
 }
+
+// TestQueueMidnightDSTGap: in zones whose DST gap starts at local midnight
+// (America/Havana, America/Santiago) the day loop must neither repeat a weekday
+// nor skip the transition day, and a 00:30 slot lands on the first valid instant.
+func TestQueueMidnightDSTGap(t *testing.T) {
+	utc := func(y int, m time.Month, d, h, mi int) time.Time { return time.Date(y, m, d, h, mi, 0, 0, time.UTC) }
+	cases := []struct {
+		zone  string
+		slots []domain.QueueSlot
+		after time.Time
+		want  []time.Time // successive free slots
+	}{
+		{ // Havana: 2026-03-08 00:00 -> 01:00 (gap), CST -05:00 -> CDT -04:00
+			zone:  "America/Havana",
+			slots: []domain.QueueSlot{{Weekday: time.Saturday, TimeOfDay: "00:30"}, {Weekday: time.Sunday, TimeOfDay: "00:30"}, {Weekday: time.Monday, TimeOfDay: "00:30"}},
+			after: utc(2026, time.March, 6, 12, 0),
+			want: []time.Time{
+				utc(2026, time.March, 7, 5, 30), // Sat 00:30 CST
+				utc(2026, time.March, 8, 5, 0),  // Sun 00:30 does not exist -> 01:00 CDT
+				utc(2026, time.March, 9, 4, 30), // Mon 00:30 CDT
+			},
+		},
+		{ // Santiago: 2026-09-06 00:00 -> 01:00 (gap), CLT -04:00 -> CLST -03:00
+			zone:  "America/Santiago",
+			slots: []domain.QueueSlot{{Weekday: time.Saturday, TimeOfDay: "00:30"}, {Weekday: time.Sunday, TimeOfDay: "00:30"}, {Weekday: time.Monday, TimeOfDay: "00:30"}},
+			after: utc(2026, time.September, 4, 12, 0),
+			want: []time.Time{
+				utc(2026, time.September, 5, 4, 30), // Sat 00:30 CLT
+				utc(2026, time.September, 6, 4, 0),  // Sun 00:30 does not exist -> 01:00 CLST
+				utc(2026, time.September, 7, 3, 30), // Mon 00:30 CLST
+			},
+		},
+	}
+	for _, tc := range cases {
+		loc := mustLoc(t, tc.zone)
+		after := tc.after
+		for i, want := range tc.want {
+			got, ok := NextSlot(tc.slots, loc, after, nil)
+			if !ok || !got.Equal(want) {
+				t.Fatalf("%s slot %d: got %v (ok=%v), want %v", tc.zone, i, got, ok, want)
+			}
+			after = got
+		}
+	}
+}

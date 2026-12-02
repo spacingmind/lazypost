@@ -48,7 +48,9 @@ func runHealthcheck(ctx context.Context, getenv func(string) string, stdout io.W
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	// Never go through HTTP(S)_PROXY from the environment: this probes loopback.
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
