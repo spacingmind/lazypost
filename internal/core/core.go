@@ -38,6 +38,7 @@ type CreatePostInput struct {
 	Mode           PostMode
 	ScheduledAt    *time.Time // required for ModeSchedule, UTC or with offset
 	IdempotencyKey string     // optional; same key returns the existing post
+	Source         string     // web (empty), api or mcp; decides the review gate
 }
 
 // UpdatePostInput replaces the editable fields of a post that has not been
@@ -50,6 +51,7 @@ type UpdatePostInput struct {
 	LabelIDs    *[]int64
 	Mode        *PostMode
 	ScheduledAt *time.Time
+	Source      string // web (empty), api or mcp; decides the review gate when the post gets scheduled
 }
 
 type ListPostsFilter struct {
@@ -134,9 +136,19 @@ type Tokens interface {
 	AuthenticateToken(ctx context.Context, plaintext string) (domain.APIToken, error)
 }
 
+// ReviewSettings is the review gate's part of the service contract: approve
+// and reject held posts, and read/write the settings that control the gate.
+type ReviewSettings interface {
+	ApprovePost(ctx context.Context, id int64) (domain.Post, error)
+	RejectPost(ctx context.Context, id int64, note string) (domain.Post, error)
+	GetSetting(ctx context.Context, key string) (string, bool, error)
+	SetSetting(ctx context.Context, key, value string) error
+}
+
 // Service is everything the front ends need.
 type Service interface {
 	Posts
+	ReviewSettings
 	Channels
 	Media
 	Queue

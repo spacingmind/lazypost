@@ -25,8 +25,10 @@ const scheduleWindow = time.Minute
 // in the past is tolerated); mode queue assigns, per target channel, the next
 // free slot in the channel timezone (a channel without slots is a validation
 // error). An idempotency key that already exists returns the earlier post
-// unchanged. Emits post.created, and post.scheduled when the post is
-// scheduled, queued or published-now.
+// unchanged. Depending on Source and review_required_for, a non-draft post may
+// be held as pending_review (with its schedule already assigned): it then emits
+// post.pending_review instead of post.scheduled. Otherwise it emits
+// post.created and post.scheduled when scheduled, queued or published-now.
 func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Post, error) {
 	mode := in.Mode
 	if mode == "" {
@@ -36,6 +38,7 @@ func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Pos
 		post       domain.Post
 		idem       bool
 		scheduling bool
+		gated      bool
 	)
 	err := s.store.WithTx(ctx, func(tx *db.Store) error {
 		if in.IdempotencyKey != "" {
@@ -98,6 +101,16 @@ func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Pos
 			return err
 		}
 
+		// Drafts are always saved as drafts; the other modes may be held for
+		// review depending on the source and the review_required_for setting.
+		if mode != ModeDraft {
+			needReview, reviewErr := s.reviewRequired(ctx, tx, in.Source)
+			if reviewErr != nil {
+				return reviewErr
+			}
+			gated = needReview
+		}
+
 		post = domain.Post{
 			WorkspaceID:    db.DefaultWorkspaceID,
 			Status:         statusForMode(mode),
@@ -118,6 +131,13 @@ func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Pos
 		if err := tx.SetPostLabels(ctx, post.ID, in.LabelIDs); err != nil {
 			return err
 		}
+		if gated {
+			// Keep the schedule and the occupied queue slots assigned above;
+			// only the aggregate status and the requested mode change.
+			if err := tx.SetPendingReview(ctx, post.ID, string(mode)); err != nil {
+				return err
+			}
+		}
 		scheduling = mode != ModeDraft
 		full, err := tx.PostByID(ctx, post.ID)
 		if err != nil {
@@ -131,7 +151,10 @@ func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Pos
 	}
 	if !idem {
 		s.emit(ctx, domain.EventPostCreated, post.ID, map[string]any{"status": string(post.Status)})
-		if scheduling {
+		switch {
+		case gated:
+			s.emit(ctx, domain.EventPostPendingReview, post.ID, map[string]any{"status": string(post.Status)})
+		case scheduling:
 			s.emitScheduled(ctx, post)
 		}
 	}
@@ -146,6 +169,7 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 	var (
 		post        domain.Post
 		rescheduled bool
+		gated       bool
 	)
 	err := s.store.WithTx(ctx, func(tx *db.Store) error {
 		cur, err := tx.PostByID(ctx, id)
@@ -249,6 +273,22 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 			case domain.PostQueued:
 				s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
 				scheduledAt = earliest(plans)
+			case domain.PostPendingReview:
+				// A held post keeps its requested mode: the new targets take
+				// the same time or queue slot so approval still works.
+				_, requested, _, rerr := tx.ReviewState(ctx, id)
+				if rerr != nil {
+					return rerr
+				}
+				if requested == string(ModeQueue) {
+					s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
+					scheduledAt = earliest(plans)
+				} else if scheduledAt != nil {
+					at := scheduledAt.UTC()
+					for i := range plans {
+						plans[i].nextAt = &at
+					}
+				}
 			case domain.PostDraft, domain.PostFailed:
 				// Content edits on a draft or failed post leave targets pending;
 				// the user re-schedules explicitly.
@@ -302,6 +342,24 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 			}
 		}
 		rescheduled = in.Mode != nil && *in.Mode != ModeDraft || in.ScheduledAt != nil
+		// A draft (or any post) that API/MCP puts on the schedule goes through
+		// the same review gate as a post created already scheduled.
+		if in.Mode != nil && *in.Mode != ModeDraft || in.Mode == nil && in.ScheduledAt != nil && scheduledAt != nil {
+			needReview, reviewErr := s.reviewRequired(ctx, tx, in.Source)
+			if reviewErr != nil {
+				return reviewErr
+			}
+			if needReview {
+				requested := string(ModeSchedule)
+				if in.Mode != nil {
+					requested = string(*in.Mode)
+				}
+				if err := tx.SetPendingReview(ctx, id, requested); err != nil {
+					return err
+				}
+				gated = true
+			}
+		}
 		full, err := tx.PostByID(ctx, id)
 		if err != nil {
 			return err
@@ -312,7 +370,10 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 	if err != nil {
 		return domain.Post{}, err
 	}
-	if rescheduled && post.ScheduledAt != nil {
+	switch {
+	case gated:
+		s.emit(ctx, domain.EventPostPendingReview, post.ID, map[string]any{"status": string(post.Status)})
+	case rescheduled && post.ScheduledAt != nil:
 		s.emitScheduled(ctx, post)
 	}
 	return post, nil
@@ -395,6 +456,15 @@ func (s *Engine) CancelPost(ctx context.Context, id int64) (domain.Post, error) 
 		}
 		if _, err := tx.CancelNotPublishedTargets(ctx, id); err != nil {
 			return err
+		}
+		// A post held for review is canceled for good: leaving it in
+		// pending_review would let a later approval schedule canceled targets.
+		if status, _, _, err := tx.ReviewState(ctx, id); err != nil {
+			return err
+		} else if status == domain.PostPendingReview {
+			if err := tx.SetPostStatus(ctx, id, domain.PostCanceled); err != nil {
+				return err
+			}
 		}
 		return tx.RecomputePostStatus(ctx, nil, id)
 	})
