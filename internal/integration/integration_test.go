@@ -28,6 +28,7 @@ import (
 
 	"github.com/spacingmind/lazypost/internal/app"
 	"github.com/spacingmind/lazypost/internal/config"
+	"github.com/spacingmind/lazypost/internal/core"
 	"github.com/spacingmind/lazypost/internal/domain"
 	"github.com/spacingmind/lazypost/internal/networks"
 	"github.com/spacingmind/lazypost/internal/networks/dryrun"
@@ -202,6 +203,16 @@ func (r *rig) getPost(id int64) postJSON {
 	return p
 }
 
+// reviewGate sets review_required_for through the service, like the Settings
+// page does. The acceptance tests that prove publish-once turn it off so the
+// post is not held for review.
+func (r *rig) reviewGate(value string) {
+	r.t.Helper()
+	if err := r.app.Service.SetSetting(context.Background(), core.SettingReviewRequiredFor, value); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 func (r *rig) auditCount(action string) int {
 	r.t.Helper()
 	var n int
@@ -216,6 +227,7 @@ func (r *rig) auditCount(action string) int {
 // and scheduled one minute ahead, is published exactly once per target.
 func TestAC3DryRunRESTScheduleExactlyOnce(t *testing.T) {
 	r := newRig(t)
+	r.reviewGate(core.ReviewNone)
 	media := r.uploadPNG()
 	at := r.clk.Now().Add(time.Minute)
 	var created postJSON
@@ -258,6 +270,93 @@ func TestAC3DryRunRESTScheduleExactlyOnce(t *testing.T) {
 	}
 }
 
+// TestAC3StillPublishesWhenGateOff: with review_required_for=none an API post
+// is not held for review and is still published exactly once.
+func TestAC3StillPublishesWhenGateOff(t *testing.T) {
+	r := newRig(t)
+	r.reviewGate(core.ReviewNone)
+	if v, found, err := r.app.Service.GetSetting(context.Background(), core.SettingReviewRequiredFor); err != nil || !found || v != core.ReviewNone {
+		t.Fatalf("review_required_for = %q found=%v err=%v, want none", v, found, err)
+	}
+	at := r.clk.Now().Add(time.Minute)
+	var created postJSON
+	if code := r.apiJSON(http.MethodPost, "/api/v1/posts", map[string]any{
+		"text": "gate off", "targets": []map[string]any{{"channel_id": r.x.ID}},
+		"mode": "schedule", "scheduled_at": at.Format(time.RFC3339),
+	}, &created); code != http.StatusCreated || created.Status != "scheduled" {
+		t.Fatalf("create with the gate off: %d %+v", code, created)
+	}
+	r.clk.Advance(61 * time.Second)
+	for i := 0; i < 3; i++ {
+		if _, err := r.app.Scheduler.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Minute)
+	}
+	if got := r.getPost(created.ID); got.Status != "published" {
+		t.Fatalf("post: %+v", got)
+	}
+	if n := r.auditCount("publish.ok"); n != 1 {
+		t.Fatalf("publish.ok audit events = %d, want exactly 1", n)
+	}
+}
+
+// TestReviewGateMCPCreateApprovePublishesOnce: with the default gate an MCP
+// post waits in pending_review, the scheduler leaves it alone, MCP cannot
+// approve it, and a REST approval makes it publish exactly once.
+func TestReviewGateMCPCreateApprovePublishesOnce(t *testing.T) {
+	r := newRig(t)
+	r.rpc(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
+	at := r.clk.Now().Add(time.Minute).Format(time.RFC3339)
+	held := r.tool(2, "schedule_post", map[string]any{
+		"text": "needs a human", "channel_ids": []int64{r.x.ID}, "scheduled_at": at,
+	})
+	id := int64(held["id"].(float64))
+	if held["status"] != "pending_review" {
+		t.Fatalf("schedule_post status = %v, want pending_review", held["status"])
+	}
+
+	r.clk.Advance(10 * time.Minute)
+	if n, err := r.app.Scheduler.Tick(context.Background()); err != nil || n != 0 {
+		t.Fatalf("pending_review post was claimed: n=%d err=%v", n, err)
+	}
+
+	// The agent cannot approve its own post: the tool is not offered and not callable.
+	for _, tool := range r.rpc(3, "tools/list", map[string]any{})["tools"].([]any) {
+		if name := tool.(map[string]any)["name"]; name == "approve_post" || name == "reject_post" {
+			t.Fatalf("%v listed while mcp_can_approve is false", name)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "approve_post", "arguments": map[string]any{"post_id": id}}})
+	if code, body := r.do(http.MethodPost, "/mcp", "application/json", bytes.NewReader(b)); code != http.StatusOK || !bytes.Contains(body, []byte(`"error"`)) {
+		t.Fatalf("approve_post over MCP must fail: %d %s", code, body)
+	}
+	if got := r.getPost(id); got.Status != "pending_review" {
+		t.Fatalf("post after the refused approval: %+v", got)
+	}
+
+	var approved postJSON
+	if code := r.apiJSON(http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/approve", id), nil, &approved); code != http.StatusOK || approved.Status != "scheduled" {
+		t.Fatalf("REST approve: %d %+v", code, approved)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := r.app.Scheduler.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Minute)
+	}
+	if got := r.getPost(id); got.Status != "published" {
+		t.Fatalf("post after approval: %+v", got)
+	}
+	if n := r.auditCount("publish.ok"); n != 1 {
+		t.Fatalf("publish.ok audit events = %d, want exactly 1", n)
+	}
+	if n := r.auditCount("post.approved"); n != 1 {
+		t.Fatalf("post.approved audit events = %d, want 1", n)
+	}
+}
+
 // rpc posts one JSON-RPC request to /mcp and returns the decoded result.
 func (r *rig) rpc(id int, method string, params any) map[string]any {
 	r.t.Helper()
@@ -293,6 +392,7 @@ func (r *rig) tool(id int, name string, args map[string]any) map[string]any {
 // schedule_post, get_post) against the real service and scheduler.
 func TestAC4MCPCreateScheduleGet(t *testing.T) {
 	r := newRig(t)
+	r.reviewGate(core.ReviewNone)
 	if res := r.rpc(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"}); res["protocolVersion"] == nil {
 		t.Fatalf("initialize: %v", res)
 	}
@@ -359,6 +459,7 @@ func TestAC6TwoSchedulersNoDoublePublish(t *testing.T) {
 	clk := &clock{t: time.Now().UTC().Truncate(time.Second)}
 	a := newRigAt(t, dbPath, counter.registry(), clk)
 	b := newRigAt(t, dbPath, counter.registry(), clk)
+	a.reviewGate(core.ReviewNone) // this test is about double publishing, not review
 
 	const total = 40
 	ids := make([]int64, 0, total)

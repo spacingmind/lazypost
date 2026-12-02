@@ -25,6 +25,7 @@ type fakeService struct {
 	channels map[int64]domain.Channel
 	queue    map[int64][]domain.QueueSlot
 	labels   []domain.Label
+	settings map[string]string
 
 	createInputs []core.CreatePostInput
 	updateInputs []core.UpdatePostInput
@@ -49,6 +50,10 @@ func newFakeService() *fakeService {
 			1: {{ID: 1, ChannelID: 1, Weekday: time.Monday, TimeOfDay: "09:00"}},
 		},
 		labels: []domain.Label{{ID: 1, Name: "launch", Color: "#ff0000"}},
+		settings: map[string]string{
+			core.SettingReviewRequiredFor: core.ReviewAPI,
+			core.SettingMCPCanApprove:     "false",
+		},
 	}
 }
 
@@ -361,3 +366,52 @@ func (f *fakeService) CreateToken(context.Context, string) (domain.APIToken, str
 func (f *fakeService) ListTokens(context.Context) ([]domain.APIToken, error) { return nil, nil }
 
 func (f *fakeService) RevokeToken(context.Context, int64) error { return nil }
+
+func (f *fakeService) GetSetting(_ context.Context, key string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	value, ok := f.settings[key]
+	return value, ok, nil
+}
+
+func (f *fakeService) SetSetting(_ context.Context, key, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings[key] = value
+	return nil
+}
+
+func (f *fakeService) ApprovePost(_ context.Context, id int64) (domain.Post, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.posts[id]
+	if !ok {
+		return domain.Post{}, domain.ErrNotFound
+	}
+	if p.Status != domain.PostPendingReview {
+		return domain.Post{}, domain.ErrConflict
+	}
+	p.Status = domain.PostScheduled
+	f.posts[id] = p
+	return p, nil
+}
+
+func (f *fakeService) RejectPost(_ context.Context, id int64, note string) (domain.Post, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.posts[id]
+	if !ok {
+		return domain.Post{}, domain.ErrNotFound
+	}
+	if p.Status != domain.PostPendingReview {
+		return domain.Post{}, domain.ErrConflict
+	}
+	p.Status = domain.PostRejected
+	for i := range p.Targets {
+		p.Targets[i].Status = domain.TargetPending
+		p.Targets[i].NextAttemptAt = nil
+	}
+	_ = note
+	f.posts[id] = p
+	return p, nil
+}

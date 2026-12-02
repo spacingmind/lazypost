@@ -142,7 +142,7 @@ func (h *handler) dispatch(ctx context.Context, method string, params json.RawMe
 		return map[string]any{}, "", nil
 
 	case "tools/list":
-		return map[string]any{"tools": toolList()}, "", nil
+		return map[string]any{"tools": toolList(h.canApprove(ctx))}, "", nil
 
 	case "tools/call":
 		var p callToolParams
@@ -155,7 +155,9 @@ func (h *handler) dispatch(ctx context.Context, method string, params json.RawMe
 		if p.Name == "" {
 			return nil, "", &rpcError{Code: codeInvalidParams, Message: "invalid params: name is required"}
 		}
-		if !isKnownTool(p.Name) {
+		// Approval tools are hidden from tools/list and cannot be invoked
+		// unless the server setting explicitly allows MCP to approve.
+		if !isKnownTool(p.Name) || (isApprovalTool(p.Name) && !h.canApprove(ctx)) {
 			return nil, "", &rpcError{Code: codeInvalidParams, Message: "unknown tool: " + p.Name}
 		}
 		value, err := h.callTool(ctx, p.Name, p.Arguments)
@@ -187,8 +189,8 @@ type toolDTO struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-func toolList() []toolDTO {
-	defs := allTools()
+func toolList(canApprove bool) []toolDTO {
+	defs := toolsFor(canApprove)
 	out := make([]toolDTO, 0, len(defs))
 	for _, d := range defs {
 		out = append(out, toolDTO(d))

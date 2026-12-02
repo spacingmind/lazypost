@@ -127,6 +127,7 @@
       "post": {
         "operationId": "createPost",
         "summary": "Create a post (draft, now, schedule or queue)",
+        "description": "Posts created through the API may be held as pending_review when the review_required_for setting applies to them; they are published only after approval.",
         "tags": ["posts"],
         "parameters": [
           {
@@ -162,7 +163,7 @@
         "summary": "List posts with filters and cursor pagination",
         "tags": ["posts"],
         "parameters": [
-          { "name": "status", "in": "query", "description": "Repeatable or comma separated: draft, scheduled, queued, publishing, published, partially_failed, failed, canceled.", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "description": "Repeatable or comma separated: draft, scheduled, queued, publishing, published, partially_failed, failed, canceled, pending_review, rejected.", "schema": { "type": "string" } },
           { "name": "channel_id", "in": "query", "schema": { "type": "integer", "format": "int64" } },
           { "name": "label_id", "in": "query", "schema": { "type": "integer", "format": "int64" } },
           { "name": "from", "in": "query", "description": "RFC3339 lower bound on scheduled_at.", "schema": { "type": "string", "format": "date-time" } },
@@ -271,6 +272,63 @@
             "description": "Updated post",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
           },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/approve": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "post": {
+        "operationId": "approvePost",
+        "summary": "Approve a post held in pending_review, keeping its requested mode and timing",
+        "description": "Only a post in pending_review can be approved. A queue post becomes queued again at its original slot; other posts become scheduled at their original scheduled_at. Emits post.approved and post.scheduled.",
+        "tags": ["posts"],
+        "responses": {
+          "200": {
+            "description": "Approved post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/reject": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "post": {
+        "operationId": "rejectPost",
+        "summary": "Reject a post held in pending_review, releasing its queue slot",
+        "description": "Only a post in pending_review can be rejected. The body is optional; a note is stored on the post. Emits post.rejected.",
+        "tags": ["posts"],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "note": { "type": "string", "description": "Optional reviewer note." } },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rejected post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
@@ -686,7 +744,7 @@
         "required": ["id", "status", "text", "targets", "media", "labels", "created_at", "updated_at"],
         "properties": {
           "id": { "type": "integer", "format": "int64" },
-          "status": { "type": "string", "enum": ["draft", "scheduled", "queued", "publishing", "published", "partially_failed", "failed", "canceled"] },
+          "status": { "type": "string", "enum": ["draft", "scheduled", "queued", "publishing", "published", "partially_failed", "failed", "canceled", "pending_review", "rejected"] },
           "text": { "type": "string" },
           "scheduled_at": { "type": ["string", "null"], "format": "date-time" },
           "targets": { "type": "array", "items": { "$ref": "#/components/schemas/Target" } },

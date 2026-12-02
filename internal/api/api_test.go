@@ -638,3 +638,78 @@ func TestOpenAPIDocCoversAllRoutes(t *testing.T) {
 		t.Fatalf("openapi documents %d operations, route table has %d", documented, len(routeTable))
 	}
 }
+
+func TestAPIApproveAndReject(t *testing.T) {
+	var approved, rejected int64
+	var note string
+	var created core.CreatePostInput
+	svc := &fakeService{
+		createPostFn: func(_ context.Context, in core.CreatePostInput) (domain.Post, error) {
+			created = in
+			return domain.Post{ID: 5, Status: domain.PostPendingReview, BaseText: in.Text}, nil
+		},
+		approvePostFn: func(_ context.Context, id int64) (domain.Post, error) {
+			if id == 99 {
+				return domain.Post{}, domain.ErrNotFound
+			}
+			if id == 6 {
+				return domain.Post{}, fmt.Errorf("post 6 is scheduled, not pending_review: %w", domain.ErrConflict)
+			}
+			approved = id
+			return domain.Post{ID: id, Status: domain.PostScheduled}, nil
+		},
+		rejectPostFn: func(_ context.Context, id int64, n string) (domain.Post, error) {
+			if id == 6 {
+				return domain.Post{}, fmt.Errorf("post 6 is scheduled, not pending_review: %w", domain.ErrConflict)
+			}
+			rejected, note = id, n
+			return domain.Post{ID: id, Status: domain.PostRejected}, nil
+		},
+	}
+	h := testHandler(t, svc, Options{})
+
+	// Posts created over REST are tagged with the api source, so the gate applies.
+	rr := serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts", map[string]any{
+		"text": "hi", "targets": []map[string]any{{"channel_id": 1}}, "mode": "draft",
+	}))
+	wantStatus(t, rr, http.StatusCreated)
+	if created.Source != core.SourceAPI {
+		t.Fatalf("create source = %q, want api", created.Source)
+	}
+	if got := decodeBody[postDTO](t, rr); got.Status != domain.PostPendingReview {
+		t.Fatalf("create status = %s", got.Status)
+	}
+
+	rr = serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/5/approve", nil))
+	wantStatus(t, rr, http.StatusOK)
+	if got := decodeBody[postDTO](t, rr); got.ID != 5 || got.Status != domain.PostScheduled || approved != 5 {
+		t.Fatalf("approve: %+v approved=%d", got, approved)
+	}
+
+	rr = serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/7/reject", map[string]any{"note": "not now"}))
+	wantStatus(t, rr, http.StatusOK)
+	if got := decodeBody[postDTO](t, rr); got.Status != domain.PostRejected || rejected != 7 || note != "not now" {
+		t.Fatalf("reject: %+v rejected=%d note=%q", got, rejected, note)
+	}
+	// The body is optional.
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/8/reject", nil)), http.StatusOK)
+	if rejected != 8 || note != "" {
+		t.Fatalf("empty-body reject: id=%d note=%q", rejected, note)
+	}
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/7/reject", map[string]any{"bogus": 1})), http.StatusBadRequest)
+
+	// Errors map to the usual statuses.
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/6/approve", nil)), http.StatusConflict)
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/6/reject", nil)), http.StatusConflict)
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/99/approve", nil)), http.StatusNotFound)
+	wantStatus(t, serve(h, jsonRequest(t, http.MethodPost, "/api/v1/posts/abc/approve", nil)), http.StatusBadRequest)
+
+	// Both routes need a bearer token.
+	for _, path := range []string{"/api/v1/posts/5/approve", "/api/v1/posts/5/reject"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		svc.authenticateFn = func(context.Context, string) (domain.APIToken, error) {
+			return domain.APIToken{}, domain.ErrUnauthorized
+		}
+		wantStatus(t, serve(h, req), http.StatusUnauthorized)
+	}
+}

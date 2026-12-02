@@ -99,6 +99,11 @@ type postIDArgs struct {
 	PostID *int64 `json:"post_id"`
 }
 
+type reviewArgs struct {
+	PostID *int64  `json:"post_id"`
+	Note   *string `json:"note"`
+}
+
 type uploadArgs struct {
 	URL *string `json:"url"`
 }
@@ -201,7 +206,8 @@ func requiredRFC3339(name string, raw *string) (time.Time, *argumentError) {
 func validPostStatus(s domain.PostStatus) bool {
 	switch s {
 	case domain.PostDraft, domain.PostScheduled, domain.PostQueued, domain.PostPublishing,
-		domain.PostPublished, domain.PostPartiallyFailed, domain.PostFailed, domain.PostCanceled:
+		domain.PostPublished, domain.PostPartiallyFailed, domain.PostFailed, domain.PostCanceled,
+		domain.PostPendingReview, domain.PostRejected:
 		return true
 	default:
 		return false

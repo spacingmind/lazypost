@@ -930,3 +930,50 @@ func TestRunStopsOnCancelAndPublishes(t *testing.T) {
 		t.Fatalf("status %s calls %d", e.get(p.ID).Status, e.pub.count())
 	}
 }
+
+// TestSchedulerSkipsPendingReview: a due target whose post is held for review
+// is never claimed or published, no matter how far the clock moves; once the
+// post is approved the very same target is published exactly once.
+func TestSchedulerSkipsPendingReview(t *testing.T) {
+	e := newEnv(t)
+	x := e.channel(domain.NetworkX, "x-review")
+	at := e.clk.Now().Add(time.Minute)
+	held, err := e.eng.CreatePost(e.ctx, core.CreatePostInput{
+		Text: "held for review", Targets: []core.TargetInput{{ChannelID: x.ID}},
+		Mode: core.ModeSchedule, ScheduledAt: &at, Source: core.SourceAPI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Status != domain.PostPendingReview || held.Targets[0].Status != domain.TargetScheduled {
+		t.Fatalf("setup: want a pending_review post with a scheduled target, got %s / %s", held.Status, held.Targets[0].Status)
+	}
+	s := e.scheduler(e.pub, nil)
+
+	e.clk.Advance(time.Hour) // far past the due time
+	for i := 0; i < 3; i++ {
+		if n := e.tick(s); n != 0 {
+			t.Fatalf("tick %d claimed %d pending_review targets", i, n)
+		}
+	}
+	if e.pub.count() != 0 {
+		t.Fatalf("publisher called %d times for a pending_review post", e.pub.count())
+	}
+	if got := e.get(held.ID); got.Status != domain.PostPendingReview || got.Targets[0].Status != domain.TargetScheduled {
+		t.Fatalf("a skipped post must stay untouched: %s / %s", got.Status, got.Targets[0].Status)
+	}
+
+	if _, err := e.eng.ApprovePost(e.ctx, held.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.tick(s); n != 1 {
+		t.Fatalf("approved post: claimed %d, want 1", n)
+	}
+	e.tick(s)
+	if e.pub.count() != 1 {
+		t.Fatalf("publisher calls = %d, want exactly 1", e.pub.count())
+	}
+	if got := e.get(held.ID); got.Status != domain.PostPublished {
+		t.Fatalf("approved post status = %s", got.Status)
+	}
+}

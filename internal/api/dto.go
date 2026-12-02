@@ -227,6 +227,10 @@ type updatePostRequest struct {
 	ScheduledAt *time.Time         `json:"scheduled_at"`
 }
 
+type rejectPostRequest struct {
+	Note string `json:"note"`
+}
+
 type mediaImportRequest struct {
 	URL string `json:"url"`
 }
