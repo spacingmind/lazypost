@@ -45,6 +45,12 @@ func (s *Store) LabelByName(ctx context.Context, name string) (domain.Label, boo
 	return l, true, nil
 }
 
+// LabelByID returns one label or domain.ErrNotFound.
+func (s *Store) LabelByID(ctx context.Context, id int64) (domain.Label, error) {
+	l, err := scanLabel(s.queryRow(ctx, `SELECT id, workspace_id, name, color FROM labels WHERE id = ?`, id))
+	return l, notFound("get label", err)
+}
+
 // InsertLabel creates a label and fills back its id.
 func (s *Store) InsertLabel(ctx context.Context, l *domain.Label) error {
 	res, err := s.exec(ctx, `INSERT INTO labels (workspace_id, name, color) VALUES (?, ?, ?)`,

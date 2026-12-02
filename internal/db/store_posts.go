@@ -185,7 +185,7 @@ func (s *Store) InsertTargets(ctx context.Context, postID int64, targets []domai
 // Only valid before anything has been published (the service enforces that);
 // external ids and attempt history are lost by design.
 func (s *Store) ReplaceTargets(ctx context.Context, postID int64, targets []domain.Target) error {
-	if err := s.execAffected(ctx, "replace targets", `DELETE FROM post_targets WHERE post_id = ?`, postID); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM post_targets WHERE post_id = ?`, postID); err != nil {
 		return err
 	}
 	return s.InsertTargets(ctx, postID, targets)
@@ -236,8 +236,9 @@ func (s *Store) HasScheduledTargetAt(ctx context.Context, channelID int64, at ti
 // Media and label relations
 
 // ReplacePostMedia replaces the ordered set of media attached to the post.
+// An empty mediaIDs clears the set.
 func (s *Store) ReplacePostMedia(ctx context.Context, postID int64, mediaIDs []int64) error {
-	if err := s.execAffected(ctx, "replace post media", `DELETE FROM post_media WHERE post_id = ?`, postID); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM post_media WHERE post_id = ?`, postID); err != nil {
 		return err
 	}
 	for pos, id := range mediaIDs {
@@ -249,8 +250,9 @@ func (s *Store) ReplacePostMedia(ctx context.Context, postID int64, mediaIDs []i
 }
 
 // SetPostLabels replaces the set of labels attached to the post.
+// An empty labelIDs clears the set.
 func (s *Store) SetPostLabels(ctx context.Context, postID int64, labelIDs []int64) error {
-	if err := s.execAffected(ctx, "set post labels", `DELETE FROM post_labels WHERE post_id = ?`, postID); err != nil {
+	if _, err := s.exec(ctx, `DELETE FROM post_labels WHERE post_id = ?`, postID); err != nil {
 		return err
 	}
 	for _, id := range labelIDs {
