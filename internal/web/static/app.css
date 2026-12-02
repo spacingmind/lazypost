@@ -74,3 +74,19 @@ textarea { min-height: 8rem; resize: vertical; }
   .topbar { gap: .35rem .75rem; }
   th, td { padding: .4rem .5rem; }
 }
+
+/* channels & settings */
+.channel-card p { margin: .4rem 0; }
+.channel-card .row form { margin: 0; }
+.avatar-initials { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .9rem; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.form-error { color: var(--bad); font-size: .85rem; margin: .25rem 0; }
+.queue-table th:first-child { width: 9rem; }
+.queue-table td:last-child { width: 14rem; }
+.secret-box { background: var(--muted-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .75rem; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.settings-events { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.settings-events label { display: inline-flex; align-items: center; gap: .35rem; font-weight: 400; margin: .25rem 0; }
+.settings-events input { width: auto; }
+@media (max-width: 640px) {
+  .queue-table th:first-child, .queue-table td:last-child { width: auto; }
+}

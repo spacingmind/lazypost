@@ -1,4 +1,9 @@
 {{define "content"}}
 <h1>Connect a channel</h1>
-<p class="muted">This page is not built yet.</p>
+<p>OAuth authorization starts from the <a href="/channels">Channels</a> page. Lazypost stores a short-lived one-time state, and X additionally uses PKCE.</p>
+<ul>
+  <li>{{if .Data.XEnabled}}<a href="/oauth/x/start">Connect X</a>{{else}}X is not configured (disabled).{{end}}</li>
+  <li>{{if .Data.MetaEnabled}}<a href="/oauth/meta/start">Connect Facebook Pages &amp; Instagram</a>{{else}}Meta is not configured (disabled).{{end}}</li>
+</ul>
+<p class="hint">Redirect URIs registered at the provider must match <code>{{.BaseURL}}/oauth/x/callback</code> and <code>{{.BaseURL}}/oauth/meta/callback</code>.</p>
 {{end}}

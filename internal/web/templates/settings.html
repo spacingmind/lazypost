@@ -1,4 +1,107 @@
 {{define "content"}}
 <h1>Settings</h1>
-<p class="muted">This page is not built yet.</p>
+
+<section class="card">
+  <h2>Workspace</h2>
+  <p>This is a single-workspace installation. New channels use <strong>{{.Data.DefaultTZ}}</strong> as their timezone.</p>
+  <p>Base URL: <code>{{.Data.BaseURL}}</code></p>
+  <p>Register these redirect URIs when you create the apps at X and Meta:</p>
+  <ul>
+    <li><code>{{.Data.XRedirectURI}}</code></li>
+    <li><code>{{.Data.MetaRedirectURI}}</code></li>
+  </ul>
+</section>
+
+<section>
+  <h2>API tokens</h2>
+  <p class="hint">Tokens are stored hashed and are only shown once, at creation.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Name</th><th scope="col">Prefix</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+      <tbody>
+        {{range .Data.Tokens}}
+        <tr>
+          <td>{{.Name}}</td>
+          <td><code>{{.Prefix}}…</code></td>
+          <td>{{fmtTime .CreatedAt "UTC"}}</td>
+          <td>{{fmtTime .LastUsedAt "UTC"}}</td>
+          <td>{{if .RevokedAt}}revoked{{else}}active{{end}}</td>
+          <td>
+            {{if not .RevokedAt}}
+            <form method="post" action="/settings/tokens/{{.ID}}/revoke" data-confirm="Revoke {{.Name}}? This cannot be undone.">
+              <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+              <button class="btn danger" type="submit">Revoke</button>
+            </form>
+            {{end}}
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="6" class="muted">No API tokens yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <h3>Create a token</h3>
+  <form method="post" action="/settings/tokens">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="token-name">Name</label>
+    <input id="token-name" type="text" name="name" value="{{.Data.TokenName}}" required placeholder="CI runner">
+    {{if .Data.TokenNameError}}<p class="form-error" role="alert">{{.Data.TokenNameError}}</p>{{end}}
+    <p><button class="btn primary" type="submit">Create token</button></p>
+  </form>
+</section>
+
+<section>
+  <h2>Webhooks</h2>
+  <p class="hint">Deliveries are signed with <code>X-Lazypost-Signature</code> and timestamped with <code>X-Lazypost-Timestamp</code>. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/webhooks.md">docs/webhooks.md</a> for verification.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">URL</th><th scope="col">Events</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {{range .Data.Webhooks}}
+        <tr>
+          <td><code>{{.Webhook.URL}}</code></td>
+          <td>{{.EventsLabel}}</td>
+          <td>{{if .Webhook.Active}}active{{else}}paused{{end}}</td>
+          <td>
+            <div class="row">
+              <form method="post" action="/settings/webhooks/{{.Webhook.ID}}/toggle">
+                <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                <button class="btn" type="submit">{{if .Webhook.Active}}Disable{{else}}Enable{{end}}</button>
+              </form>
+              <form method="post" action="/settings/webhooks/{{.Webhook.ID}}/delete" data-confirm="Delete this webhook?">
+                <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                <button class="btn danger" type="submit">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="4" class="muted">No webhooks yet.</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <h3>Add a webhook</h3>
+  <form method="post" action="/settings/webhooks">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="webhook-url">URL</label>
+    <input id="webhook-url" type="url" name="url" value="{{.Data.WebhookURL}}" required placeholder="https://example.com/hooks/lazypost">
+    {{if .Data.WebhookURLError}}<p class="form-error" role="alert">{{.Data.WebhookURLError}}</p>{{end}}
+    <fieldset class="card">
+      <legend>Events</legend>
+      <p class="hint">With no events selected, all events are delivered.</p>
+      <div class="settings-events">
+        {{range .Data.EventOptions}}
+        <label><input type="checkbox" name="events" value="{{.Name}}"{{if .Checked}} checked{{end}}> {{.Name}}</label>
+        {{end}}
+      </div>
+      {{if .Data.WebhookEventsError}}<p class="form-error" role="alert">{{.Data.WebhookEventsError}}</p>{{end}}
+    </fieldset>
+    <label for="webhook-secret">Signing secret <span class="muted">(optional)</span></label>
+    <input id="webhook-secret" type="password" name="secret" value="{{.Data.WebhookSecret}}" autocomplete="new-password">
+    <p class="hint">Generated when left empty; shown once and stored encrypted.</p>
+    <p><button class="btn primary" type="submit">Add webhook</button></p>
+  </form>
+</section>
 {{end}}

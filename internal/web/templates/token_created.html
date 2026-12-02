@@ -1,0 +1,7 @@
+{{define "content"}}
+<h1>{{.Data.Kind}} created</h1>
+<p>Copy the value for <strong>{{.Data.Name}}</strong> now:</p>
+<p class="secret-box"><code>{{.Data.Value}}</code></p>
+<p class="hint">Copy it somewhere safe — it will not be shown again.</p>
+<p><a class="btn primary" href="/settings">Back to settings</a></p>
+{{end}}
