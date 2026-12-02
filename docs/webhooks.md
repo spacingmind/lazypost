@@ -1,6 +1,6 @@
 # Outbound webhooks
 
-lazypost POSTs a JSON body to webhook URLs you configure when something happens to a post. Delivery happens in the background; a slow receiver never blocks the web UI or scheduler. The canonical Go verification example is embedded in the [README](../README.md#outbound-webhooks) and kept in sync with `webhooks.Sign` / `webhooks.Verify` by a test.
+lazypost POSTs a JSON body to webhook URLs you configure when something happens to a post. Delivery happens in the background; a slow receiver never blocks the web UI or scheduler. The Go verification example in the [README](../README.md#outbound-webhooks) is compiled and run against `webhooks.Sign` by a test, so it stays in sync with the implementation.
 
 ## Signature scheme
 

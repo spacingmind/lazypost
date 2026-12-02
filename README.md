@@ -154,24 +154,51 @@ lazypost can POST events (`post.created`, `post.scheduled`, `post.published`, `p
 - `X-Lazypost-Signature`: `sha256=<hex>`, where the hex is `HMAC-SHA256(secret, "<timestamp>.<body>")` — the raw request body, before JSON parsing.
 - `X-Lazypost-Event` and `X-Lazypost-Delivery` for the event name and delivery id.
 
-Receivers should reject timestamps more than 5 minutes from now (in either direction) and compare signatures in constant time. The following Go example is `ExampleVerify` from `internal/webhooks/signature_test.go`, kept verbatim and checked against the implementation by `internal/readmecheck/readme_test.go`:
+Receivers should reject timestamps more than 5 minutes from now (in either direction) and compare signatures in constant time. This standalone Go function (standard library only) verifies a delivery; `internal/readmecheck` compiles it and runs it against signatures produced by the real implementation (`webhooks.Sign`), so it cannot drift:
 
 <!-- webhook-example:start -->
 ```go
-func ExampleVerify() {
-	secret := []byte("whsec_test")
-	body := []byte(`{"event":"post.published"}`)
-	ts := time.Unix(1700000000, 0)
+package main
 
-	signature := Sign(secret, ts.Unix(), body)
-	err := Verify(secret, timestamp(ts.Unix()), signature, body, ts, 5*time.Minute)
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// verify checks one lazypost webhook delivery. timestamp and signature are the
+// X-Lazypost-Timestamp and X-Lazypost-Signature header values; body is the raw,
+// unparsed request body.
+func verify(secret []byte, timestamp, signature string, body []byte, now time.Time) error {
+	ts, err := strconv.ParseInt(timestamp, 10, 64)
 	if err != nil {
-		fmt.Println("error:", err)
-		return
+		return errors.New("bad timestamp")
 	}
-	fmt.Println("ok")
-	// Output: ok
+	if age := now.Sub(time.Unix(ts, 0)); age > 5*time.Minute || age < -5*time.Minute {
+		return errors.New("timestamp outside the 5 minute tolerance")
+	}
+	hexSig, ok := strings.CutPrefix(signature, "sha256=")
+	if !ok {
+		return errors.New("bad signature format")
+	}
+	got, err := hex.DecodeString(hexSig)
+	if err != nil {
+		return errors.New("bad signature format")
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(timestamp + "."))
+	mac.Write(body)
+	if !hmac.Equal(got, mac.Sum(nil)) {
+		return errors.New("signature mismatch")
+	}
+	return nil
 }
+
+func main() {} // call verify from your HTTP handler before parsing the body
 ```
 <!-- webhook-example:end -->
 

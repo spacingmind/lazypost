@@ -4,10 +4,13 @@
 package readmecheck
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -19,7 +22,6 @@ import (
 )
 
 const (
-	exampleHeader = "func ExampleVerify() {"
 	snippetStart  = "<!-- webhook-example:start -->"
 	snippetEnd    = "<!-- webhook-example:end -->"
 	masterKeyLine = "LAZYPOST_MASTER_KEY: ${LAZYPOST_MASTER_KEY:?set LAZYPOST_MASTER_KEY}"
@@ -52,61 +54,8 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-// functionBody extracts the body of the first function starting with header.
-// It skips quoted strings and comments so braces inside the JSON example do
-// not terminate the count early.
-func functionBody(src, header string) (string, bool) {
-	start := strings.Index(src, header)
-	if start < 0 {
-		return "", false
-	}
-	open := start + len(header) - 1
-	depth := 0
-	for i := open; i < len(src); i++ {
-		switch src[i] {
-		case '"', '\'', '`':
-			quote := src[i]
-			i++
-			for ; i < len(src); i++ {
-				if src[i] == '\\' && quote != '`' {
-					i++
-					continue
-				}
-				if src[i] == quote {
-					break
-				}
-			}
-		case '/':
-			if i+1 < len(src) && src[i+1] == '/' {
-				for i < len(src) && src[i] != '\n' {
-					i++
-				}
-			}
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return src[open+1 : i], true
-			}
-		}
-	}
-	return "", false
-}
-
-// normalize ignores indentation and blank lines; code and comments must match.
-func normalize(src string) string {
-	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if line = strings.TrimSpace(line); line != "" {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "\n")
-}
-
-func readmeExampleBody(readme string) (string, bool) {
+// readmeSnippet returns the Go code between the webhook-example markers.
+func readmeSnippet(readme string) (string, bool) {
 	_, snippet, ok := strings.Cut(readme, snippetStart)
 	if !ok {
 		return "", false
@@ -116,68 +65,106 @@ func readmeExampleBody(readme string) (string, bool) {
 		return "", false
 	}
 	lines := strings.Split(strings.TrimSpace(snippet), "\n")
-	if len(lines) == 0 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
+	if len(lines) < 3 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```go") ||
+		strings.TrimSpace(lines[len(lines)-1]) != "```" {
 		return "", false
 	}
-	lines = lines[1:]
-	if len(lines) == 0 || strings.TrimSpace(lines[len(lines)-1]) != "```" {
-		return "", false
-	}
-	lines = lines[:len(lines)-1]
-	return functionBody(strings.Join(lines, "\n"), exampleHeader)
+	return strings.Join(lines[1:len(lines)-1], "\n") + "\n", true
 }
 
+// harness exercises the README's verify function with vectors produced by the
+// real implementation (webhooks.Sign), including negative cases.
+const harness = `package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestVerifyMatchesImplementation(t *testing.T) {
+	secret := []byte("whsec_test")
+	body := []byte(` + "`" + `{"event":"post.published"}` + "`" + `)
+	now := time.Unix(1700000000, 0)
+	const ts = "1700000000"
+	const sig = "%s"
+
+	if err := verify(secret, ts, sig, body, now); err != nil {
+		t.Fatalf("valid delivery rejected: %%v", err)
+	}
+	if err := verify(secret, ts, sig, body, now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("delivery inside the tolerance rejected: %%v", err)
+	}
+	if verify(secret, ts, sig, body, now.Add(6*time.Minute)) == nil {
+		t.Fatal("stale timestamp accepted")
+	}
+	if verify(secret, ts, sig, body, now.Add(-6*time.Minute)) == nil {
+		t.Fatal("future timestamp accepted")
+	}
+	if verify(secret, ts, sig, []byte("{}"), now) == nil {
+		t.Fatal("tampered body accepted")
+	}
+	if verify([]byte("other"), ts, sig, body, now) == nil {
+		t.Fatal("wrong secret accepted")
+	}
+	if verify(secret, "1700000001", sig, body, now) == nil {
+		t.Fatal("changed timestamp accepted")
+	}
+	if verify(secret, ts, sig[len("sha256="):], body, now) == nil {
+		t.Fatal("signature without the sha256= prefix accepted")
+	}
+	if verify(secret, ts, "sha256=zz", body, now) == nil {
+		t.Fatal("malformed hex accepted")
+	}
+}
+`
+
+// TestREADMEWebhookExampleMatches compiles the README's verification snippet
+// in a throwaway module and runs it against signatures produced by
+// webhooks.Sign, and re-derives the documented scheme with crypto/hmac.
 func TestREADMEWebhookExampleMatches(t *testing.T) {
 	root := moduleRoot(t)
-	readme := readFile(t, filepath.Join(root, "README.md"))
-	example, ok := readmeExampleBody(readme)
+	snippet, ok := readmeSnippet(readFile(t, filepath.Join(root, "README.md")))
 	if !ok {
-		t.Fatal("README.md: fenced ExampleVerify block missing between webhook-example markers")
+		t.Fatal("README.md: Go block missing between the webhook-example markers")
 	}
 
-	// ExampleVerify lives in signature_test.go today; example_test.go is also
-	// accepted so the check survives a later file rename.
-	var source string
-	for _, rel := range []string{
-		filepath.Join("internal", "webhooks", "example_test.go"),
-		filepath.Join("internal", "webhooks", "signature_test.go"),
-	} {
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			continue
-		}
-		if strings.Contains(string(b), exampleHeader) {
-			source = string(b)
-			break
-		}
-	}
-	if source == "" {
-		t.Fatal("ExampleVerify not found under internal/webhooks")
-	}
-	want, ok := functionBody(source, exampleHeader)
-	if !ok {
-		t.Fatal("could not extract the ExampleVerify function body")
-	}
-	if got := normalize(example); got != normalize(want) {
-		t.Fatalf("README webhook example differs from ExampleVerify:\nREADME:\n%s\n\nimplementation example:\n%s", got, normalize(want))
-	}
-
-	// Independently recompute the signature scheme documented in the README.
 	secret := []byte("whsec_test")
 	body := []byte(`{"event":"post.published"}`)
 	ts := time.Unix(1700000000, 0)
 	tsHeader := strconv.FormatInt(ts.Unix(), 10)
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(tsHeader))
-	_, _ = mac.Write([]byte("."))
-	_, _ = mac.Write(body)
-	wantSignature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 
-	if got := webhooks.Sign(secret, ts.Unix(), body); got != wantSignature {
-		t.Errorf("Sign = %q, want %q", got, wantSignature)
+	// The documented scheme, derived independently of webhooks.Sign.
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(tsHeader + "."))
+	_, _ = mac.Write(body)
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	got := webhooks.Sign(secret, ts.Unix(), body)
+	if got != want {
+		t.Fatalf("webhooks.Sign = %q, README scheme gives %q", got, want)
 	}
-	if err := webhooks.Verify(secret, tsHeader, wantSignature, body, ts, 5*time.Minute); err != nil {
-		t.Errorf("Verify rejected a valid signature: %v", err)
+	if err := webhooks.Verify(secret, tsHeader, got, body, ts, 5*time.Minute); err != nil {
+		t.Fatalf("webhooks.Verify rejected a valid signature: %v", err)
+	}
+
+	if testing.Short() {
+		t.Skip("skipping the compile-and-run check in -short mode")
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":         "module readmesnippet\n\ngo 1.22\n",
+		"verify.go":      snippet,
+		"verify_test.go": fmt.Sprintf(harness, got),
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(context.Background(), "go", "test", "-count=1", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("README snippet failed to compile or pass its checks: %v\n%s", err, out)
 	}
 }
 
