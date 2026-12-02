@@ -36,7 +36,7 @@ type settingsData struct {
 
 	// Review gate settings (stored in the settings table, not env).
 	ReviewRequiredFor string // none | api | all
-	MCPCanApprove     bool
+	AgentCanApprove   bool
 	ReviewError       string
 
 	// Form values and messages, kept so a failed POST re-renders the form
@@ -123,7 +123,7 @@ func (s *Server) tokenRevoke(w http.ResponseWriter, r *http.Request) {
 	s.redirectFlash(w, r, "/settings", "ok", "Token revoked.")
 }
 
-// reviewSettingsSave stores review_required_for and mcp_can_approve. A field
+// reviewSettingsSave stores review_required_for and agent_can_approve. A field
 // missing from the form is left alone; invalid values re-render the page with
 // the validation message and change nothing.
 func (s *Server) reviewSettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +132,7 @@ func (s *Server) reviewSettingsSave(w http.ResponseWriter, r *http.Request) {
 	}
 	updates := []struct{ key, value string }{
 		{core.SettingReviewRequiredFor, strings.TrimSpace(r.FormValue("review_required_for"))},
-		{core.SettingMCPCanApprove, strings.TrimSpace(r.FormValue("mcp_can_approve"))},
+		{core.SettingAgentCanApprove, strings.TrimSpace(r.FormValue("agent_can_approve"))},
 	}
 	// Validate everything first so a bad second field does not leave the
 	// first one half-applied.
@@ -166,7 +166,7 @@ func validReviewSetting(key, value string) bool {
 	switch key {
 	case core.SettingReviewRequiredFor:
 		return value == core.ReviewNone || value == core.ReviewAPI || value == core.ReviewAll
-	case core.SettingMCPCanApprove:
+	case core.SettingAgentCanApprove:
 		return value == "true" || value == "false"
 	}
 	return false
@@ -182,7 +182,7 @@ func (s *Server) reviewSettingsInvalid(w http.ResponseWriter, r *http.Request, k
 	case core.SettingReviewRequiredFor:
 		data.ReviewError = "Choose none, api or all for review_required_for."
 	default:
-		data.ReviewError = "Choose true or false for mcp_can_approve."
+		data.ReviewError = "Choose true or false for agent_can_approve."
 	}
 	s.renderSettings(w, r, http.StatusUnprocessableEntity, data)
 }
@@ -282,10 +282,10 @@ func (s *Server) settingsPageData(ctx context.Context) (settingsData, error) {
 	} else if found && (v == core.ReviewNone || v == core.ReviewAPI || v == core.ReviewAll) {
 		data.ReviewRequiredFor = v
 	}
-	if v, found, err := s.Service.GetSetting(ctx, core.SettingMCPCanApprove); err != nil {
+	if v, found, err := s.Service.GetSetting(ctx, core.SettingAgentCanApprove); err != nil {
 		return data, err
 	} else if found {
-		data.MCPCanApprove = v == "true"
+		data.AgentCanApprove = v == "true"
 	}
 	tokens, err := s.Service.ListTokens(ctx)
 	if err != nil {

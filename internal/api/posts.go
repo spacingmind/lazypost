@@ -175,12 +175,34 @@ func (h *handler) handleRetryPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleApprovePost(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAgentApproval(w, r) {
+		return
+	}
 	h.postAction(w, r, h.svc.ApprovePost)
+}
+
+func (h *handler) requireAgentApproval(w http.ResponseWriter, r *http.Request) bool {
+	allowed, err := core.AgentCanApprove(r.Context(), h.svc)
+	if err != nil {
+		h.writeError(w, r, err)
+		return false
+	}
+	if !allowed {
+		h.writeError(w, r, &httpError{
+			status:  http.StatusForbidden,
+			code:    "approval_requires_human",
+			message: "Approve or reject this post on the Review page in the web UI.",
+		})
+	}
+	return allowed
 }
 
 // handleRejectPost takes an optional {"note":"..."} body; an empty body is a
 // rejection without a note.
 func (h *handler) handleRejectPost(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAgentApproval(w, r) {
+		return
+	}
 	id, herr := pathID(r)
 	if herr != nil {
 		h.writeError(w, r, herr)

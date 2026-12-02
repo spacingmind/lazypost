@@ -686,14 +686,14 @@ func pendingPost(svc *fakeService) int64 {
 }
 
 func TestMCPApproveDisabledByDefault(t *testing.T) {
-	svc := newFakeService() // mcp_can_approve=false
+	svc := newFakeService() // agent_can_approve=false
 	ts := newTestServer(t, svc, Options{})
 	id := pendingPost(svc)
 
 	tools := listToolNames(t, ts)
 	for _, name := range []string{"approve_post", "reject_post"} {
 		if _, ok := tools[name]; ok {
-			t.Errorf("%s is listed while mcp_can_approve is false", name)
+			t.Errorf("%s is listed while agent_can_approve is false", name)
 		}
 	}
 
@@ -706,7 +706,7 @@ func TestMCPApproveDisabledByDefault(t *testing.T) {
 	}
 	svc.mu.Lock()
 	got := svc.posts[id].Status
-	svc.settings[core.SettingMCPCanApprove] = "yes" // a malformed value fails closed too
+	svc.settings[core.SettingAgentCanApprove] = "yes" // a malformed value fails closed too
 	svc.mu.Unlock()
 	if got != domain.PostPendingReview {
 		t.Fatalf("post status = %s, want it untouched", got)
@@ -718,13 +718,13 @@ func TestMCPApproveDisabledByDefault(t *testing.T) {
 
 func TestMCPApproveEnabledBySetting(t *testing.T) {
 	svc := newFakeService()
-	svc.settings[core.SettingMCPCanApprove] = "true"
+	svc.settings[core.SettingAgentCanApprove] = "true"
 	ts := newTestServer(t, svc, Options{})
 
 	tools := listToolNames(t, ts)
 	for _, name := range []string{"approve_post", "reject_post"} {
 		if _, ok := tools[name]; !ok {
-			t.Fatalf("%s missing from tools/list while mcp_can_approve is true", name)
+			t.Fatalf("%s missing from tools/list while agent_can_approve is true", name)
 		}
 	}
 

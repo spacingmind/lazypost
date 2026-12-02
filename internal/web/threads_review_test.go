@@ -451,8 +451,8 @@ func TestSettingsReviewRequiredFor(t *testing.T) {
 	if resp, _ = postsPostForm(t, env.srv, "/settings/review", url.Values{"review_required_for": {"none"}}); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("save none: %d", resp.StatusCode)
 	}
-	if v, _, _ := env.eng.GetSetting(ctx, core.SettingMCPCanApprove); v != "false" {
-		t.Errorf("mcp_can_approve changed to %q", v)
+	if v, _, _ := env.eng.GetSetting(ctx, core.SettingAgentCanApprove); v != "false" {
+		t.Errorf("agent_can_approve changed to %q", v)
 	}
 
 	// An invalid value is refused and nothing changes.
@@ -472,18 +472,18 @@ func TestSettingsReviewRequiredFor(t *testing.T) {
 	}
 }
 
-func TestSettingsMcpCanApprove(t *testing.T) {
+func TestSettingsAgentCanApprove(t *testing.T) {
 	env := newPostsEnv(t, nil, nil)
 	ctx := context.Background()
 
 	_, body := get(t, env.srv, "/settings")
 	if !strings.Contains(body, `<option value="false" selected>`) {
-		t.Errorf("mcp_can_approve must default to false:\n%s", body)
+		t.Errorf("agent_can_approve must default to false:\n%s", body)
 	}
-	if resp, _ := postsPostForm(t, env.srv, "/settings/review", url.Values{"mcp_can_approve": {"true"}}); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := postsPostForm(t, env.srv, "/settings/review", url.Values{"agent_can_approve": {"true"}}); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("save: %d", resp.StatusCode)
 	}
-	if v, found, err := env.eng.GetSetting(ctx, core.SettingMCPCanApprove); err != nil || !found || v != "true" {
+	if v, found, err := env.eng.GetSetting(ctx, core.SettingAgentCanApprove); err != nil || !found || v != "true" {
 		t.Fatalf("stored value: %q %v %v", v, found, err)
 	}
 	if v, _, _ := env.eng.GetSetting(ctx, core.SettingReviewRequiredFor); v != "api" {
@@ -492,18 +492,18 @@ func TestSettingsMcpCanApprove(t *testing.T) {
 	if _, body = get(t, env.srv, "/settings"); !strings.Contains(body, `<option value="true" selected>`) {
 		t.Error("the page does not show the saved value")
 	}
-	if resp, _ := postsPostForm(t, env.srv, "/settings/review", url.Values{"mcp_can_approve": {"false"}}); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := postsPostForm(t, env.srv, "/settings/review", url.Values{"agent_can_approve": {"false"}}); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("save false: %d", resp.StatusCode)
 	}
-	if v, _, _ := env.eng.GetSetting(ctx, core.SettingMCPCanApprove); v != "false" {
+	if v, _, _ := env.eng.GetSetting(ctx, core.SettingAgentCanApprove); v != "false" {
 		t.Errorf("value after false: %q", v)
 	}
-	resp, body := postsPostForm(t, env.srv, "/settings/review", url.Values{"mcp_can_approve": {"yes"}})
+	resp, body := postsPostForm(t, env.srv, "/settings/review", url.Values{"agent_can_approve": {"yes"}})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Choose true or false") {
 		t.Fatalf("invalid value: %d %s", resp.StatusCode, body)
 	}
 	// A bad second field does not apply the first one.
-	resp, _ = postsPostForm(t, env.srv, "/settings/review", url.Values{"review_required_for": {"all"}, "mcp_can_approve": {"maybe"}})
+	resp, _ = postsPostForm(t, env.srv, "/settings/review", url.Values{"review_required_for": {"all"}, "agent_can_approve": {"maybe"}})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("mixed: %d", resp.StatusCode)
 	}

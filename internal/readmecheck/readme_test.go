@@ -236,7 +236,7 @@ func TestREADMEListsThreads(t *testing.T) {
 		"${LAZYPOST_BASE_URL}/oauth/meta/callback",
 		"${LAZYPOST_BASE_URL}/oauth/x/callback",
 		"`review_required_for`",
-		"`mcp_can_approve`",
+		"`agent_can_approve`",
 		"`none`, `api`, `all`",
 		"`approve_post` and `reject_post`",
 	} {
@@ -248,13 +248,13 @@ func TestREADMEListsThreads(t *testing.T) {
 		t.Error("README.md still claims a fixed 13-tool list")
 	}
 	// The documented defaults are the real ones.
-	defaults := regexp.MustCompile("(?m)^\\| `(review_required_for|mcp_can_approve)` \\|[^|]*\\| `([a-z]+)` \\|")
+	defaults := regexp.MustCompile("(?m)^\\| `(review_required_for|agent_can_approve)` \\|[^|]*\\| `([a-z]+)` \\|")
 	got := map[string]string{}
 	for _, m := range defaults.FindAllStringSubmatch(readme, -1) {
 		got[m[1]] = m[2]
 	}
-	if got["review_required_for"] != "api" || got["mcp_can_approve"] != "false" {
-		t.Errorf("README settings defaults = %v, want review_required_for=api and mcp_can_approve=false", got)
+	if got["review_required_for"] != "api" || got["agent_can_approve"] != "false" {
+		t.Errorf("README settings defaults = %v, want review_required_for=api and agent_can_approve=false", got)
 	}
 
 	threads := readFile(t, filepath.Join(root, "docs", "threads-app.md"))

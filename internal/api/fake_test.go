@@ -23,6 +23,7 @@ type fakeService struct {
 	deletePostFn    func(context.Context, int64) error
 	cancelPostFn    func(context.Context, int64) (domain.Post, error)
 	retryPostFn     func(context.Context, int64) (domain.Post, error)
+	getSettingFn    func(context.Context, string) (string, bool, error)
 	approvePostFn   func(context.Context, int64) (domain.Post, error)
 	rejectPostFn    func(context.Context, int64, string) (domain.Post, error)
 	uploadMediaFn   func(context.Context, io.Reader, string) (domain.Media, error)
@@ -109,6 +110,13 @@ func (f *fakeService) RetryFailedTargets(ctx context.Context, id int64) (domain.
 		return f.retryPostFn(ctx, id)
 	}
 	return domain.Post{}, nil
+}
+
+func (f *fakeService) GetSetting(ctx context.Context, key string) (string, bool, error) {
+	if f.getSettingFn != nil {
+		return f.getSettingFn(ctx, key)
+	}
+	return "", false, nil
 }
 
 func (f *fakeService) ApprovePost(ctx context.Context, id int64) (domain.Post, error) {

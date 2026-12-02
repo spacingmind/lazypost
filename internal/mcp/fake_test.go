@@ -52,7 +52,7 @@ func newFakeService() *fakeService {
 		labels: []domain.Label{{ID: 1, Name: "launch", Color: "#ff0000"}},
 		settings: map[string]string{
 			core.SettingReviewRequiredFor: core.ReviewAPI,
-			core.SettingMCPCanApprove:     "false",
+			core.SettingAgentCanApprove:   "false",
 		},
 	}
 }

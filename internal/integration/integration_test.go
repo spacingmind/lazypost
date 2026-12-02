@@ -303,7 +303,7 @@ func TestAC3StillPublishesWhenGateOff(t *testing.T) {
 
 // TestReviewGateMCPCreateApprovePublishesOnce: with the default gate an MCP
 // post waits in pending_review, the scheduler leaves it alone, MCP cannot
-// approve it, and a REST approval makes it publish exactly once.
+// approve it, and REST can review posts only after agent approval is enabled.
 func TestReviewGateMCPCreateApprovePublishesOnce(t *testing.T) {
 	r := newRig(t)
 	r.rpc(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
@@ -324,7 +324,7 @@ func TestReviewGateMCPCreateApprovePublishesOnce(t *testing.T) {
 	// The agent cannot approve its own post: the tool is not offered and not callable.
 	for _, tool := range r.rpc(3, "tools/list", map[string]any{})["tools"].([]any) {
 		if name := tool.(map[string]any)["name"]; name == "approve_post" || name == "reject_post" {
-			t.Fatalf("%v listed while mcp_can_approve is false", name)
+			t.Fatalf("%v listed while agent_can_approve is false", name)
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call",
@@ -336,9 +336,38 @@ func TestReviewGateMCPCreateApprovePublishesOnce(t *testing.T) {
 		t.Fatalf("post after the refused approval: %+v", got)
 	}
 
+	for _, action := range []string{"approve", "reject"} {
+		path := fmt.Sprintf("/api/v1/posts/%d/%s", id, action)
+		var failure struct {
+			Error struct {
+				Code    string
+				Message string
+			}
+		}
+		if code := r.apiJSON(http.MethodPost, path, nil, &failure); code != http.StatusForbidden ||
+			failure.Error.Code != "approval_requires_human" || failure.Error.Message == "" {
+			t.Fatalf("REST %s with agent approval disabled: %d %+v", action, code, failure.Error)
+		}
+	}
+	if got := r.getPost(id); got.Status != "pending_review" {
+		t.Fatalf("post after the refused REST actions: %+v", got)
+	}
+
+	if err := r.app.Service.SetSetting(context.Background(), core.SettingAgentCanApprove, "true"); err != nil {
+		t.Fatal(err)
+	}
 	var approved postJSON
 	if code := r.apiJSON(http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/approve", id), nil, &approved); code != http.StatusOK || approved.Status != "scheduled" {
 		t.Fatalf("REST approve: %d %+v", code, approved)
+	}
+	held = r.tool(5, "schedule_post", map[string]any{
+		"text": "reject this post", "channel_ids": []int64{r.x.ID},
+		"scheduled_at": r.clk.Now().Add(time.Minute).Format(time.RFC3339),
+	})
+	rejectID := int64(held["id"].(float64))
+	var rejected postJSON
+	if code := r.apiJSON(http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/reject", rejectID), map[string]string{"note": "needs revision"}, &rejected); code != http.StatusOK || rejected.Status != "rejected" {
+		t.Fatalf("REST reject: %d %+v", code, rejected)
 	}
 	for i := 0; i < 3; i++ {
 		if _, err := r.app.Scheduler.Tick(context.Background()); err != nil {
@@ -757,6 +786,9 @@ func (r *rig) login() *http.Client {
 // releases it, and the dry-run scheduler publishes it exactly once.
 func TestAC11MCPReviewApprovePublishOnce(t *testing.T) {
 	r := newRig(t)
+	if value, found, err := r.app.Service.GetSetting(context.Background(), core.SettingAgentCanApprove); err != nil || !found || value != "false" {
+		t.Fatalf("default agent_can_approve = %q (found=%t, err=%v), want false", value, found, err)
+	}
 	r.rpc(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
 	at := r.clk.Now().Add(time.Minute).Format(time.RFC3339)
 	held := r.tool(2, "schedule_post", map[string]any{

@@ -102,7 +102,7 @@ Two settings are edited in the web UI under **Settings → Review**, not through
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `review_required_for` | `none`, `api`, `all` | `api` | Which posts wait for human approval: `api` holds posts created through the REST API or MCP, `all` also holds posts you create in the web UI, `none` turns the gate off. Drafts are never held. |
-| `mcp_can_approve` | `true`, `false` | `false` | When `true`, the MCP tools `approve_post` and `reject_post` are offered to agents. Keep it `false` so an agent cannot approve its own posts. |
+| `agent_can_approve` | `true`, `false` | `false` | When `true`, API tokens can approve and reject posts through REST and the MCP tools `approve_post` and `reject_post`. When `false`, use the signed-in web UI to review posts. REST returns HTTP 403 with `approval_requires_human` and MCP hides both tools. |
 
 Held posts (status `pending_review`) are listed on the **Review** page with a count badge in the navigation. **Approve** keeps the requested time or queue slot, **Edit then approve** opens the post in the composer first, and **Reject** takes an optional note. Webhooks announce `post.pending_review`, `post.approved` and `post.rejected`.
 
@@ -152,7 +152,7 @@ curl -sS -X POST http://localhost:8080/api/v1/posts \
 
 ## MCP server
 
-The [Model Context Protocol](https://modelcontextprotocol.io/) endpoint is `${LAZYPOST_BASE_URL}/mcp` (Streamable HTTP) and uses the same bearer token as the REST API. Clients and the full tool list are documented in [`docs/mcp.md`](docs/mcp.md): 13 tools, plus `approve_post` and `reject_post` only when the `mcp_can_approve` setting is `true`. Posts an agent creates or schedules wait for your review by default. Minimal example:
+The [Model Context Protocol](https://modelcontextprotocol.io/) endpoint is `${LAZYPOST_BASE_URL}/mcp` (Streamable HTTP) and uses the same bearer token as the REST API. Clients and the full tool list are documented in [`docs/mcp.md`](docs/mcp.md): 13 tools, plus `approve_post` and `reject_post` only when the `agent_can_approve` setting is `true`. Posts an agent creates or schedules wait for your review by default. Minimal example:
 
 ```sh
 claude mcp add --transport http lazypost https://your-host/mcp \
