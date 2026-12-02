@@ -62,6 +62,7 @@ var emojiRanges = [][2]rune{
 	{0x2B00, 0x2B5F},   // stars and other pictographic symbols
 	{0x20E3, 0x20E3},   // combining enclosing keycap
 	{0xFE0F, 0xFE0F},   // variation selector-16 (emoji presentation)
+	{0x200D, 0x200D},   // zero-width joiner inside emoji sequences (counted as its 3 bytes)
 }
 
 func isEmojiRune(r rune) bool {

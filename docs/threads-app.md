@@ -45,7 +45,7 @@ Restart lazypost, open **Channels** and click **Connect Threads** (it is greyed 
 
 ## 4. Tokens
 
-The OAuth code is exchanged for a short-lived token and then for a **long-lived token valid for about 60 days**. lazypost encrypts it at rest like every other token and **refreshes it automatically before it expires** (the scheduler does this; you do not run anything). If a refresh is refused (the user revoked access, the token expired while lazypost was stopped, the app secret changed), the channel becomes `needs_reauth`: click **Reconnect** on the Channels page. The channel card shows when the current token expires.
+The OAuth code is exchanged for a short-lived token and then for a **long-lived token valid for about 60 days**. lazypost encrypts it at rest like every other token and **refreshes it automatically before it expires** (the scheduler checks hourly and refreshes any Threads token that expires within 7 days; you do not run anything). If a refresh is refused (the user revoked access, the token expired while lazypost was stopped, the app secret changed), the channel becomes `needs_reauth`: click **Reconnect** on the Channels page. The channel card shows when the current token expires.
 
 ## 5. What you can post
 

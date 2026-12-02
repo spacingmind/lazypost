@@ -65,6 +65,15 @@ type TokenRefresher interface {
 	RefreshTokens(ctx context.Context, t Tokens) (Tokens, error)
 }
 
+// ProactiveRefresher is implemented by publishers whose tokens live for weeks
+// (Threads, ~60 days): the scheduler refreshes them in the background once
+// they are within RefreshWindow of expiry, instead of waiting for a publish
+// that happens to land in the last minutes of the token's life.
+type ProactiveRefresher interface {
+	TokenRefresher
+	RefreshWindow() time.Duration
+}
+
 // Account is one connectable account returned by an OAuth exchange. Meta
 // returns several (each Page plus its linked Instagram professional account).
 type Account struct {

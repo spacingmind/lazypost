@@ -89,7 +89,7 @@ func (s *Engine) CreatePost(ctx context.Context, in CreatePostInput) (domain.Pos
 				plans[i].nextAt = &at
 			}
 		case ModeQueue:
-			s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
+			s.schedulePlansFromSlots(ctx, tx, 0, plans, now, fields)
 			for _, p := range plans {
 				if p.nextAt != nil && (scheduledAt == nil || p.nextAt.Before(*scheduledAt)) {
 					at := *p.nextAt
@@ -243,7 +243,7 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 					plans[i].nextAt = &at
 				}
 			case ModeQueue:
-				s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
+				s.schedulePlansFromSlots(ctx, tx, id, plans, now, fields)
 				scheduledAt = earliest(plans)
 			default:
 				fields["mode"] = "unknown mode " + string(*in.Mode) + " (want draft, now, schedule or queue)"
@@ -271,7 +271,7 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 					}
 				}
 			case domain.PostQueued:
-				s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
+				s.schedulePlansFromSlots(ctx, tx, id, plans, now, fields)
 				scheduledAt = earliest(plans)
 			case domain.PostPendingReview:
 				// A held post keeps its requested mode: the new targets take
@@ -281,7 +281,7 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 					return rerr
 				}
 				if requested == string(ModeQueue) {
-					s.schedulePlansFromSlots(ctx, tx, plans, now, fields)
+					s.schedulePlansFromSlots(ctx, tx, id, plans, now, fields)
 					scheduledAt = earliest(plans)
 				} else if scheduledAt != nil {
 					at := scheduledAt.UTC()
@@ -344,7 +344,13 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 		rescheduled = in.Mode != nil && *in.Mode != ModeDraft || in.ScheduledAt != nil
 		// A draft (or any post) that API/MCP puts on the schedule goes through
 		// the same review gate as a post created already scheduled.
-		if in.Mode != nil && *in.Mode != ModeDraft || in.Mode == nil && in.ScheduledAt != nil && scheduledAt != nil {
+		// Editing the content of a post that is already live (approved or
+		// created without review) must not let new, unreviewed text reach the
+		// network, so such an edit goes back to review as well.
+		contentEdit := in.Text != nil || in.Targets != nil || in.MediaIDs != nil
+		wasLive := cur.Status == domain.PostScheduled || cur.Status == domain.PostQueued
+		reEdit := in.Mode == nil && in.ScheduledAt == nil && contentEdit && wasLive
+		if in.Mode != nil && *in.Mode != ModeDraft || in.Mode == nil && in.ScheduledAt != nil && scheduledAt != nil || reEdit {
 			needReview, reviewErr := s.reviewRequired(ctx, tx, in.Source)
 			if reviewErr != nil {
 				return reviewErr
@@ -353,6 +359,8 @@ func (s *Engine) UpdatePost(ctx context.Context, id int64, in UpdatePostInput) (
 				requested := string(ModeSchedule)
 				if in.Mode != nil {
 					requested = string(*in.Mode)
+				} else if reEdit && cur.Status == domain.PostQueued {
+					requested = string(ModeQueue)
 				}
 				if err := tx.SetPendingReview(ctx, id, requested); err != nil {
 					return err
@@ -496,8 +504,9 @@ func (s *Engine) RetryFailedTargets(ctx context.Context, id int64) (domain.Post,
 
 // schedulePlansFromSlots assigns each plan the next free queue slot of its
 // channel (in the channel timezone); a channel without slots (or without a
-// free one) is a validation error on that target.
-func (s *Engine) schedulePlansFromSlots(ctx context.Context, tx *db.Store, plans []targetPlan, after time.Time, fields map[string]string) {
+// free one) is a validation error on that target. ownPostID (0 = none) is a
+// post being edited: its own scheduled slots do not count as taken.
+func (s *Engine) schedulePlansFromSlots(ctx context.Context, tx *db.Store, ownPostID int64, plans []targetPlan, after time.Time, fields map[string]string) {
 	for i := range plans {
 		f := targetField(i) + ".channel_id"
 		slots, err := tx.ListQueueSlots(ctx, plans[i].channel.ID)
@@ -512,7 +521,7 @@ func (s *Engine) schedulePlansFromSlots(ctx context.Context, tx *db.Store, plans
 		loc := s.channelLoc(plans[i].channel.Timezone)
 		channelID := plans[i].channel.ID
 		t, ok := queue.NextSlot(slots, loc, after, func(t time.Time) bool {
-			taken, err := tx.HasScheduledTargetAt(ctx, channelID, t)
+			taken, err := tx.HasScheduledTargetAtExcept(ctx, channelID, t, ownPostID)
 			return err == nil && taken
 		})
 		if !ok {

@@ -1008,3 +1008,89 @@ func TestSchedulerPassesReplyControl(t *testing.T) {
 		t.Fatalf("reply_control per publish request = %v", seen)
 	}
 }
+
+// longLivedPub is a refresher that asks for background refresh (Threads).
+type longLivedPub struct {
+	refresherPub
+	window time.Duration
+}
+
+func (p *longLivedPub) RefreshWindow() time.Duration { return p.window }
+
+func setTokenExpiry(t *testing.T, e *env, ch domain.Channel, exp time.Time) {
+	t.Helper()
+	acc, _ := e.box.SealString("old-access", "channel-token")
+	ref, _ := e.box.SealString("old-refresh", "channel-refresh")
+	if err := e.store.SaveChannelTokens(e.ctx, ch.ID, acc, ref, &exp); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLongLivedTokenRefreshedInBackgroundBeforeExpiry(t *testing.T) {
+	e := newEnv(t)
+	th := e.channel(domain.NetworkThreads, "th1")
+	setTokenExpiry(t, e, th, e.clk.Now().Add(3*24*time.Hour)) // inside the 7 day window, no post due
+	newExp := e.clk.Now().Add(60 * 24 * time.Hour)
+	lp := &longLivedPub{window: 7 * 24 * time.Hour}
+	lp.refreshFn = func(old networks.Tokens) (networks.Tokens, error) {
+		return networks.Tokens{Access: "new-access", Refresh: "new-access", ExpiresAt: &newExp}, nil
+	}
+	s := e.scheduler(lp, nil)
+	e.tick(s)
+	if lp.refreshCalls.Load() != 1 || lp.count() != 0 {
+		t.Fatalf("refresh=%d publish=%d", lp.refreshCalls.Load(), lp.count())
+	}
+	accEnc, _, gotExp, _ := e.store.ChannelTokens(e.ctx, th.ID)
+	if a, _ := e.box.OpenString(accEnc, "channel-token"); a != "new-access" || gotExp == nil || !gotExp.Equal(newExp) {
+		t.Fatalf("persisted: %q %v", a, gotExp)
+	}
+	// Not refreshed again: the scan runs hourly and the new expiry is far away.
+	e.clk.Advance(2 * time.Hour)
+	e.tick(s)
+	if lp.refreshCalls.Load() != 1 {
+		t.Fatalf("refreshed again: %d", lp.refreshCalls.Load())
+	}
+}
+
+func TestLongLivedTokenFarFromExpiryIsLeftAlone(t *testing.T) {
+	e := newEnv(t)
+	th := e.channel(domain.NetworkThreads, "th1")
+	setTokenExpiry(t, e, th, e.clk.Now().Add(30*24*time.Hour))
+	lp := &longLivedPub{window: 7 * 24 * time.Hour}
+	lp.refreshFn = func(networks.Tokens) (networks.Tokens, error) {
+		t.Error("refresh must not run for a token that expires in 30 days")
+		return networks.Tokens{}, nil
+	}
+	e.tick(e.scheduler(lp, nil))
+	if lp.refreshCalls.Load() != 0 {
+		t.Fatalf("refresh calls: %d", lp.refreshCalls.Load())
+	}
+}
+
+func TestBackgroundRefreshRevokedMarksNeedsReauth(t *testing.T) {
+	e := newEnv(t)
+	th := e.channel(domain.NetworkThreads, "th1")
+	setTokenExpiry(t, e, th, e.clk.Now().Add(24*time.Hour))
+	lp := &longLivedPub{window: 7 * 24 * time.Hour}
+	lp.refreshFn = func(networks.Tokens) (networks.Tokens, error) {
+		return networks.Tokens{}, &networks.Error{Kind: networks.KindAuthRevoked, Msg: "revoked"}
+	}
+	e.tick(e.scheduler(lp, nil))
+	if ch, _ := e.store.GetChannel(e.ctx, th.ID); ch.Status != domain.ChannelNeedsReauth {
+		t.Fatalf("channel status = %s, want needs_reauth", ch.Status)
+	}
+}
+
+func TestBackgroundRefreshTransientFailureKeepsChannelConnected(t *testing.T) {
+	e := newEnv(t)
+	th := e.channel(domain.NetworkThreads, "th1")
+	setTokenExpiry(t, e, th, e.clk.Now().Add(24*time.Hour))
+	lp := &longLivedPub{window: 7 * 24 * time.Hour}
+	lp.refreshFn = func(networks.Tokens) (networks.Tokens, error) {
+		return networks.Tokens{}, &networks.Error{Kind: networks.KindTransient, Msg: "502"}
+	}
+	e.tick(e.scheduler(lp, nil))
+	if ch, _ := e.store.GetChannel(e.ctx, th.ID); ch.Status != domain.ChannelConnected {
+		t.Fatalf("channel status = %s, want connected", ch.Status)
+	}
+}
