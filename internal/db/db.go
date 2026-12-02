@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -135,8 +136,29 @@ func Migrate(ctx context.Context, d *sql.DB) (int, error) {
 	return n, nil
 }
 
+// fkOffMarker matches the pragma a migration uses to ask for foreign keys to be
+// disabled around it, whether written "= OFF" or "=OFF".
+var fkOffMarker = regexp.MustCompile(`(?i)PRAGMA\s+foreign_keys\s*=\s*OFF`)
+
 func applyOne(ctx context.Context, d *sql.DB, m migration) error {
-	tx, err := d.BeginTx(ctx, nil)
+	// A migration that marks "PRAGMA foreign_keys = OFF" (any spacing) recreates a parent
+	// table and must run with FK enforcement off *before* the transaction
+	// starts (the pragma is a no-op inside one). Pin a single connection so
+	// the setting applies to the transaction and restore it before the
+	// connection goes back to the pool.
+	conn, err := d.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	fkOff := fkOffMarker.MatchString(m.sql)
+	if fkOff {
+		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+			return err
+		}
+		defer func() { _, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`) }()
+	}
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

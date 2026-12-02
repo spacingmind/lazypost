@@ -45,6 +45,7 @@ func (s *Store) ClaimDueTargets(ctx context.Context, now time.Time, workerID str
 				SELECT id FROM post_targets
 				WHERE status = 'scheduled' AND external_id = ''
 				  AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?
+				  AND post_id NOT IN (SELECT id FROM posts WHERE status IN ('pending_review','rejected'))
 				ORDER BY next_attempt_at, id
 				LIMIT ?)
 			  AND status = 'scheduled'

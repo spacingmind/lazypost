@@ -43,6 +43,8 @@ const (
 	PostPartiallyFailed PostStatus = "partially_failed"
 	PostFailed          PostStatus = "failed"
 	PostCanceled        PostStatus = "canceled"
+	PostPendingReview   PostStatus = "pending_review"
+	PostRejected        PostStatus = "rejected"
 )
 
 // TargetStatus is the state of one (post, channel) publication.
@@ -59,14 +61,17 @@ const (
 
 // Event names emitted to outbound webhooks.
 const (
-	EventPostCreated   = "post.created"
-	EventPostScheduled = "post.scheduled"
-	EventPostPublished = "post.published"
-	EventPostFailed    = "post.failed"
-	EventPostDeleted   = "post.deleted"
+	EventPostCreated       = "post.created"
+	EventPostScheduled     = "post.scheduled"
+	EventPostPublished     = "post.published"
+	EventPostFailed        = "post.failed"
+	EventPostDeleted       = "post.deleted"
+	EventPostPendingReview = "post.pending_review"
+	EventPostApproved      = "post.approved"
+	EventPostRejected      = "post.rejected"
 )
 
-var AllEvents = []string{EventPostCreated, EventPostScheduled, EventPostPublished, EventPostFailed, EventPostDeleted}
+var AllEvents = []string{EventPostCreated, EventPostScheduled, EventPostPublished, EventPostFailed, EventPostDeleted, EventPostPendingReview, EventPostApproved, EventPostRejected}
 
 // Channel is a connected social account. Tokens are never part of this struct;
 // the store exposes them through a separate, explicit method.

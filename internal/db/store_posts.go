@@ -114,6 +114,55 @@ func (s *Store) SetPostScheduledAt(ctx context.Context, id int64, at *time.Time)
 		`UPDATE posts SET scheduled_at = ?, updated_at = ? WHERE id = ?`, unixArg(at), unix(nowUTC()), id)
 }
 
+// ReviewState returns the post's aggregate status together with the mode
+// requested at creation and the rejection note (both empty for other posts).
+func (s *Store) ReviewState(ctx context.Context, id int64) (status domain.PostStatus, requestedMode, note string, err error) {
+	var st string
+	err = s.queryRow(ctx, `SELECT status, requested_mode, review_note FROM posts WHERE id = ?`, id).
+		Scan(&st, &requestedMode, &note)
+	if err != nil {
+		return "", "", "", notFound("get review state", err)
+	}
+	return domain.PostStatus(st), requestedMode, note, nil
+}
+
+// SetPendingReview moves a freshly created post into review and remembers the
+// mode the caller asked for (now, schedule or queue). The targets keep the
+// schedule assigned at creation: only their claim is blocked until approval.
+func (s *Store) SetPendingReview(ctx context.Context, id int64, requestedMode string) error {
+	return s.execAffected(ctx, "set post pending review",
+		`UPDATE posts SET status = ?, requested_mode = ?, updated_at = ? WHERE id = ?`,
+		string(domain.PostPendingReview), requestedMode, unix(nowUTC()), id)
+}
+
+// SetApprovedStatus applies the requested mode after approval: queue posts go
+// back to queued, everything else to scheduled. scheduled_at and every target
+// next_attempt_at are left untouched.
+func (s *Store) SetApprovedStatus(ctx context.Context, id int64, st domain.PostStatus) error {
+	return s.execAffected(ctx, "approve post",
+		`UPDATE posts SET status = ?, requested_mode = '', updated_at = ? WHERE id = ?`,
+		string(st), unix(nowUTC()), id)
+}
+
+// SetRejected marks a post rejected and stores the reviewer's note.
+func (s *Store) SetRejected(ctx context.Context, id int64, note string) error {
+	return s.execAffected(ctx, "reject post",
+		`UPDATE posts SET status = ?, review_note = ?, requested_mode = '', updated_at = ? WHERE id = ?`,
+		string(domain.PostRejected), note, unix(nowUTC()), id)
+}
+
+// ReleaseReviewTargets puts the scheduled targets of a rejected post back to
+// pending and clears next_attempt_at, freeing the queue slot they occupied.
+func (s *Store) ReleaseReviewTargets(ctx context.Context, postID int64) (int64, error) {
+	res, err := s.exec(ctx,
+		`UPDATE post_targets SET status = 'pending', next_attempt_at = NULL, updated_at = ?
+		 WHERE post_id = ? AND status = 'scheduled'`, unix(nowUTC()), postID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // DeletePost removes the post; targets, media links and label links cascade.
 func (s *Store) DeletePost(ctx context.Context, id int64) error {
 	return s.execAffected(ctx, "delete post", `DELETE FROM posts WHERE id = ?`, id)
@@ -571,6 +620,12 @@ func (s *Store) RecomputePostStatus(ctx context.Context, tx *sql.Tx, postID int6
 }
 
 func derivePostStatus(c map[domain.TargetStatus]int, total int, current domain.PostStatus) (domain.PostStatus, bool) {
+	// Review outcomes are terminal for the aggregate: a pending or rejected
+	// post keeps that status even though its targets are scheduled (pending)
+	// or pending again (rejected). Approval clears it before recomputing.
+	if current == domain.PostPendingReview || current == domain.PostRejected {
+		return "", true
+	}
 	if total == 0 {
 		return "", true
 	}
