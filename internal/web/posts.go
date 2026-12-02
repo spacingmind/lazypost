@@ -39,13 +39,14 @@ func postOnly(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// registerPosts registers the posts list, detail, and action routes.
+// registerPosts registers the posts list, detail, action, and labels routes.
 func (s *Server) registerPosts(mux *http.ServeMux) {
 	mux.HandleFunc("GET /posts", s.handlePostsList)
 	mux.HandleFunc("GET /posts/{id}", s.handlePostDetail)
 	mux.HandleFunc("/posts/{id}/cancel", postOnly(s.handlePostCancel))
 	mux.HandleFunc("/posts/{id}/retry", postOnly(s.handlePostRetry))
 	mux.HandleFunc("/posts/{id}/delete", postOnly(s.handlePostDelete))
+	s.registerLabels(mux)
 }
 
 type postTargetView struct {

@@ -263,6 +263,8 @@ func TestStateChangingRoutesRejectGET(t *testing.T) {
 		"/posts/1/cancel",
 		"/posts/1/retry",
 		"/posts/1/delete",
+		"/labels/1/update",
+		"/labels/1/delete",
 	}
 	for _, p := range routes {
 		resp, _ := get(t, env.srv, p)
