@@ -12,7 +12,9 @@ import (
 // per-network validation lives in ValidateForNetwork.
 type NetworkLimits struct {
 	// MaxText is the text limit. X counts weighted characters (see
-	// XWeightedLength); Instagram and Facebook count characters. 0 = unknown.
+	// XWeightedLength); Instagram and Facebook count characters, and Threads
+	// counts characters with emojis measuring their UTF-8 byte length (see
+	// ThreadsTextLength). 0 = unknown.
 	MaxText int
 	// MaxImages is the maximum number of images per post. 0 = no images.
 	MaxImages int
@@ -27,12 +29,15 @@ func Limits(n Network) NetworkLimits {
 		return NetworkLimits{MaxText: 2200, MaxImages: 10}
 	case NetworkFacebookPage:
 		return NetworkLimits{MaxText: 63206, MaxImages: 10}
+	case NetworkThreads:
+		return NetworkLimits{MaxText: threadsMaxText, MaxImages: threadsMaxImages}
 	}
 	return NetworkLimits{}
 }
 
 // Network-specific limits. Sources: X API weighted character counting
-// (t.co wrapping), Instagram content publishing docs, Facebook Page feed limits.
+// (t.co wrapping), Instagram content publishing docs, Facebook Page feed limits,
+// Threads overview and publishing reference (checked 2026-12-02).
 const (
 	xMaxWeightedLength = 280
 	xMaxImages         = 4
@@ -42,7 +47,49 @@ const (
 	igMaxImageBytes    = 8 << 20 // 8 MB per image
 	fbMaxText          = 63206
 	fbMaxImages        = 10
+	threadsMaxText     = 500
+	threadsMaxImages   = 20 // carousel upper bound; 1 image is a single IMAGE post
 )
+
+// emojiRanges are the Unicode blocks holding emoji code points. The Threads
+// publishing reference says emojis count as their UTF-8 byte length toward the
+// 500-character post limit; every other code point counts as one character.
+// No URL shortening is documented for Threads, so URLs are counted as written.
+var emojiRanges = [][2]rune{
+	{0x1F000, 0x1FAFF}, // mahjong, cards, pictographs, emoticons, transport, flags, extended-A
+	{0x2300, 0x23FF},   // miscellaneous technical (watches, hourglasses, alarms)
+	{0x2600, 0x27BF},   // miscellaneous symbols and dingbats
+	{0x2B00, 0x2B5F},   // stars and other pictographic symbols
+	{0x20E3, 0x20E3},   // combining enclosing keycap
+	{0xFE0F, 0xFE0F},   // variation selector-16 (emoji presentation)
+}
+
+func isEmojiRune(r rune) bool {
+	for _, rg := range emojiRanges {
+		if r >= rg[0] && r <= rg[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// ThreadsTextLength returns the character count Threads uses for its 500
+// character limit: one per non-emoji Unicode code point, and the UTF-8 byte
+// length of each emoji code point. This keeps accented text (e.g. Vietnamese)
+// at one character per letter while charging an emoji for the bytes it takes.
+func ThreadsTextLength(text string) int {
+	n := 0
+	for _, r := range text {
+		if isEmojiRune(r) && r != utf8.RuneError {
+			if width := utf8.RuneLen(r); width > 0 {
+				n += width
+				continue
+			}
+		}
+		n++
+	}
+	return n
+}
 
 // urlPattern matches http(s) URLs and bare www. links; X shortens every one
 // of them to a 23-character t.co link.
@@ -130,6 +177,10 @@ func heavyRune(r rune) bool {
 //
 // Facebook Page: text up to 63206 characters, at most 10 photos,
 // and text or media is required.
+//
+// Threads: 500 characters (emojis count as UTF-8 bytes, see ThreadsTextLength),
+// 0-20 images where 0 means a text post and 1 means a single IMAGE post,
+// JPEG/PNG only; text is required when there is no image.
 func ValidateForNetwork(n Network, text string, media []Media) map[string]string {
 	fields := map[string]string{}
 	switch n {
@@ -139,6 +190,8 @@ func ValidateForNetwork(n Network, text string, media []Media) map[string]string
 		validateInstagram(text, media, fields)
 	case NetworkFacebookPage:
 		validateFacebook(text, media, fields)
+	case NetworkThreads:
+		validateThreads(text, media, fields)
 	default:
 		fields["network"] = fmt.Sprintf("unknown network %q", string(n))
 	}
@@ -209,6 +262,26 @@ func validateFacebook(text string, media []Media, fields map[string]string) {
 		case "image/jpeg", "image/png", "image/gif":
 		default:
 			fields[f] = "Facebook accepts JPEG, PNG and GIF images"
+		}
+	}
+}
+
+func validateThreads(text string, media []Media, fields map[string]string) {
+	if strings.TrimSpace(text) == "" && len(media) == 0 {
+		fields["text"] = "a Threads post needs text or at least one image"
+	}
+	if n := ThreadsTextLength(text); n > threadsMaxText {
+		fields["text"] = fmt.Sprintf("Threads text is %d characters; the limit is %d (emojis count as UTF-8 bytes)", n, threadsMaxText)
+	}
+	if len(media) > threadsMaxImages {
+		fields["media"] = fmt.Sprintf("Threads carousels hold at most %d images", threadsMaxImages)
+	}
+	for i, m := range media {
+		f := fmt.Sprintf("media[%d]", i)
+		switch m.Mime {
+		case "image/jpeg", "image/png":
+		default:
+			fields[f] = "Threads accepts JPEG and PNG images only"
 		}
 	}
 }
