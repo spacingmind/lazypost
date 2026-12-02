@@ -10,7 +10,7 @@ import (
 )
 
 func TestLabelsCRUD(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 
 	// Posts page links to /labels.
 	_, postsBody := get(t, env.srv, "/posts")
@@ -19,7 +19,7 @@ func TestLabelsCRUD(t *testing.T) {
 	}
 
 	// Create label.
-	resp, _ := postForm(t, env.srv, "/labels", url.Values{
+	resp, _ := postsPostForm(t, env.srv, "/labels", url.Values{
 		"name":  {"Launch"},
 		"color": {"#3b5bdb"},
 	})
@@ -28,7 +28,7 @@ func TestLabelsCRUD(t *testing.T) {
 	}
 
 	// Duplicate name shows inline validation error with 422.
-	dupResp, dupBody := postForm(t, env.srv, "/labels", url.Values{
+	dupResp, dupBody := postsPostForm(t, env.srv, "/labels", url.Values{
 		"name":  {"Launch"},
 		"color": {"#000000"},
 	})
@@ -40,7 +40,7 @@ func TestLabelsCRUD(t *testing.T) {
 	}
 
 	// Create a second label so we can test duplicate rename.
-	resp, _ = postForm(t, env.srv, "/labels", url.Values{"name": {"Evergreen"}})
+	resp, _ = postsPostForm(t, env.srv, "/labels", url.Values{"name": {"Evergreen"}})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("create second label: %d", resp.StatusCode)
 	}
@@ -52,7 +52,7 @@ func TestLabelsCRUD(t *testing.T) {
 	first, second := labels[0], labels[1]
 
 	// Duplicate rename shows inline error with 422.
-	dupRenResp, dupRenBody := postForm(t, env.srv, fmt.Sprintf("/labels/%d/update", second.ID), url.Values{
+	dupRenResp, dupRenBody := postsPostForm(t, env.srv, fmt.Sprintf("/labels/%d/update", second.ID), url.Values{
 		"name": {first.Name},
 	})
 	if dupRenResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(dupRenBody, "already exists") {
@@ -60,7 +60,7 @@ func TestLabelsCRUD(t *testing.T) {
 	}
 
 	// Valid rename succeeds.
-	renResp, _ := postForm(t, env.srv, fmt.Sprintf("/labels/%d/update", first.ID), url.Values{
+	renResp, _ := postsPostForm(t, env.srv, fmt.Sprintf("/labels/%d/update", first.ID), url.Values{
 		"name":  {"Product Launch"},
 		"color": {"#1b7f3b"},
 	})
@@ -81,7 +81,7 @@ func TestLabelsCRUD(t *testing.T) {
 	}
 
 	// Delete succeeds.
-	delResp, _ := postForm(t, env.srv, fmt.Sprintf("/labels/%d/delete", first.ID), url.Values{})
+	delResp, _ := postsPostForm(t, env.srv, fmt.Sprintf("/labels/%d/delete", first.ID), url.Values{})
 	if delResp.StatusCode != http.StatusSeeOther || delResp.Header.Get("Location") != "/labels" {
 		t.Fatalf("delete label: %d", delResp.StatusCode)
 	}

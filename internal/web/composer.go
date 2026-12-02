@@ -20,8 +20,8 @@ import (
 func (s *Server) registerComposer(mux *http.ServeMux) {
 	mux.HandleFunc("GET /compose", s.handleComposeGet)
 	mux.HandleFunc("POST /compose", s.handleComposePost)
-	mux.HandleFunc("/compose/preview", postOnly(s.handleComposePreview))
-	mux.HandleFunc("/compose/media", postOnly(s.handleComposeMediaUpload))
+	mux.HandleFunc("/compose/preview", requirePost(s.handleComposePreview))
+	mux.HandleFunc("/compose/media", requirePost(s.handleComposeMediaUpload))
 	mux.HandleFunc("GET /media/{id}/file", s.handleMediaFile)
 }
 
@@ -132,13 +132,6 @@ func channelInitials(name string) string {
 	}
 	r2, _ := utf8.DecodeRuneInString(parts[1])
 	return strings.ToUpper(string(r1) + string(r2))
-}
-
-func safeAvatarURL(raw string) string {
-	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
-		return raw
-	}
-	return ""
 }
 
 func formatBytes(n int64) string {

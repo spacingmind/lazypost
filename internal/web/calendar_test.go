@@ -133,7 +133,7 @@ func TestCalendarMonthGrouping(t *testing.T) {
 
 func TestCalendarPage(t *testing.T) {
 	fixedNow := time.Date(2030, 5, 10, 12, 0, 0, 0, time.UTC)
-	env := newTestEnv(t, func(c *config.Config) {
+	env := newPostsEnv(t, func(c *config.Config) {
 		c.DefaultTZ = "Asia/Ho_Chi_Minh"
 	}, func() time.Time { return fixedNow })
 	xCh := env.seedChannel(t, domain.NetworkX, "X Main", "x-main", domain.ChannelConnected)

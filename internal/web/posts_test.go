@@ -16,7 +16,7 @@ import (
 )
 
 func TestPostsListFilters(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "X Main", "x-main", domain.ChannelConnected)
 	fbCh := env.seedChannel(t, domain.NetworkFacebookPage, "FB Page", "fb-page", domain.ChannelConnected)
 	lblLaunch, err := env.eng.CreateLabel(context.Background(), "Launch", "#111")
@@ -78,7 +78,7 @@ func TestPostsListFilters(t *testing.T) {
 }
 
 func TestPostsListPaginationCursor(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "X Main", "x-main", domain.ChannelConnected)
 
 	// Default page size is 50; create 55 drafts so a second page exists.
@@ -124,7 +124,7 @@ func TestPostsListPaginationCursor(t *testing.T) {
 }
 
 func TestPostsActionsCancelRetryDelete(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "X Main", "x-main", domain.ChannelConnected)
 
 	// 1) Scheduled post -> cancel via POST; GET must be 405.
@@ -143,7 +143,7 @@ func TestPostsActionsCancelRetryDelete(t *testing.T) {
 	if getCancel.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET /posts/{id}/cancel = %d, want 405", getCancel.StatusCode)
 	}
-	postCancel, _ := postForm(t, env.srv, fmt.Sprintf("/posts/%d/cancel", schedPost.ID), url.Values{})
+	postCancel, _ := postsPostForm(t, env.srv, fmt.Sprintf("/posts/%d/cancel", schedPost.ID), url.Values{})
 	if postCancel.StatusCode != http.StatusSeeOther {
 		t.Fatalf("POST cancel = %d, want 303", postCancel.StatusCode)
 	}
@@ -187,7 +187,7 @@ func TestPostsActionsCancelRetryDelete(t *testing.T) {
 	if getRetry.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET /posts/{id}/retry = %d, want 405", getRetry.StatusCode)
 	}
-	postRetry, _ := postForm(t, env.srv, fmt.Sprintf("/posts/%d/retry", failPost.ID), url.Values{})
+	postRetry, _ := postsPostForm(t, env.srv, fmt.Sprintf("/posts/%d/retry", failPost.ID), url.Values{})
 	if postRetry.StatusCode != http.StatusSeeOther {
 		t.Fatalf("POST retry = %d, want 303", postRetry.StatusCode)
 	}
@@ -204,7 +204,7 @@ func TestPostsActionsCancelRetryDelete(t *testing.T) {
 	if getDel.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET /posts/{id}/delete = %d, want 405", getDel.StatusCode)
 	}
-	postDel, _ := postForm(t, env.srv, fmt.Sprintf("/posts/%d/delete", schedPost.ID), url.Values{})
+	postDel, _ := postsPostForm(t, env.srv, fmt.Sprintf("/posts/%d/delete", schedPost.ID), url.Values{})
 	if postDel.StatusCode != http.StatusSeeOther || postDel.Header.Get("Location") != "/posts" {
 		t.Fatalf("POST delete = %d %s", postDel.StatusCode, postDel.Header.Get("Location"))
 	}
@@ -214,7 +214,7 @@ func TestPostsActionsCancelRetryDelete(t *testing.T) {
 }
 
 func TestPostDetailShowsTargetErrorsEscaped(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "X Main", "x-main", domain.ChannelConnected)
 	fbCh := env.seedChannel(t, domain.NetworkFacebookPage, "FB Page", "fb-page", domain.ChannelConnected)
 
@@ -255,8 +255,8 @@ func TestPostDetailShowsTargetErrorsEscaped(t *testing.T) {
 	}
 }
 
-func TestStateChangingRoutesRejectGET(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+func TestPostsStateChangingRoutesRejectGET(t *testing.T) {
+	env := newPostsEnv(t, nil, nil)
 	routes := []string{
 		"/compose/preview",
 		"/compose/media",
@@ -274,8 +274,8 @@ func TestStateChangingRoutesRejectGET(t *testing.T) {
 	}
 }
 
-func TestTemplatesEscapeUserContent(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+func TestPostsTemplatesEscapeUserContent(t *testing.T) {
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, `<b>Chan</b>`, "xss-ch", domain.ChannelConnected)
 	xss := `<script>alert(1)</script>`
 	future := time.Now().UTC().Add(2 * time.Hour)

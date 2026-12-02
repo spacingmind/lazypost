@@ -14,8 +14,8 @@ import (
 func (s *Server) registerLabels(mux *http.ServeMux) {
 	mux.HandleFunc("GET /labels", s.handleLabelsGet)
 	mux.HandleFunc("POST /labels", s.handleLabelsCreate)
-	mux.HandleFunc("/labels/{id}/update", postOnly(s.handleLabelsUpdate))
-	mux.HandleFunc("/labels/{id}/delete", postOnly(s.handleLabelsDelete))
+	mux.HandleFunc("/labels/{id}/update", requirePost(s.handleLabelsUpdate))
+	mux.HandleFunc("/labels/{id}/delete", requirePost(s.handleLabelsDelete))
 }
 
 type labelRowView struct {

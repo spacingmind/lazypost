@@ -25,10 +25,10 @@ var allPostStatuses = []domain.PostStatus{
 	domain.PostCanceled,
 }
 
-// postOnly rejects non-POST methods with 405 Method Not Allowed.
+// requirePost wraps a handler and rejects non-POST methods with 405 Method Not Allowed.
 // Necessary because web.go registers a method-less "/" catch-all notFound
 // handler, which would otherwise swallow GET requests to POST-only paths as 404.
-func postOnly(next http.HandlerFunc) http.HandlerFunc {
+func requirePost(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -43,9 +43,9 @@ func postOnly(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) registerPosts(mux *http.ServeMux) {
 	mux.HandleFunc("GET /posts", s.handlePostsList)
 	mux.HandleFunc("GET /posts/{id}", s.handlePostDetail)
-	mux.HandleFunc("/posts/{id}/cancel", postOnly(s.handlePostCancel))
-	mux.HandleFunc("/posts/{id}/retry", postOnly(s.handlePostRetry))
-	mux.HandleFunc("/posts/{id}/delete", postOnly(s.handlePostDelete))
+	mux.HandleFunc("/posts/{id}/cancel", requirePost(s.handlePostCancel))
+	mux.HandleFunc("/posts/{id}/retry", requirePost(s.handlePostRetry))
+	mux.HandleFunc("/posts/{id}/delete", requirePost(s.handlePostDelete))
 	s.registerLabels(mux)
 }
 

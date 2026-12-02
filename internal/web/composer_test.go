@@ -26,7 +26,7 @@ import (
 	"github.com/spacingmind/lazypost/internal/domain"
 )
 
-type testEnv struct {
+type postsEnv struct {
 	srv   *httptest.Server
 	store *db.Store
 	eng   *core.Engine
@@ -34,7 +34,7 @@ type testEnv struct {
 	now   time.Time
 }
 
-func newTestEnv(t *testing.T, mut func(*config.Config), nowFn func() time.Time) *testEnv {
+func newPostsEnv(t *testing.T, mut func(*config.Config), nowFn func() time.Time) *postsEnv {
 	t.Helper()
 	store := dbtest.Open(t)
 	cfg := srvCfg(t)
@@ -47,7 +47,7 @@ func newTestEnv(t *testing.T, mut func(*config.Config), nowFn func() time.Time) 
 		t.Fatal(err)
 	}
 	eng := core.New(store, box, cfg, nil, nil)
-	env := &testEnv{store: store, eng: eng, cfg: cfg}
+	env := &postsEnv{store: store, eng: eng, cfg: cfg}
 	if nowFn == nil {
 		env.now = time.Now().UTC()
 		nowFn = func() time.Time { return env.now }
@@ -69,7 +69,7 @@ func newTestEnv(t *testing.T, mut func(*config.Config), nowFn func() time.Time) 
 	return env
 }
 
-func (e *testEnv) seedChannel(t *testing.T, net domain.Network, name, extID string, status domain.ChannelStatus) domain.Channel {
+func (e *postsEnv) seedChannel(t *testing.T, net domain.Network, name, extID string, status domain.ChannelStatus) domain.Channel {
 	t.Helper()
 	ch, err := e.store.UpsertChannel(context.Background(), domain.Channel{
 		Network:     net,
@@ -90,7 +90,7 @@ func (e *testEnv) seedChannel(t *testing.T, net domain.Network, name, extID stri
 	return ch
 }
 
-func postForm(t *testing.T, srv *httptest.Server, path string, vals url.Values) (reply, string) {
+func postsPostForm(t *testing.T, srv *httptest.Server, path string, vals url.Values) (reply, string) {
 	t.Helper()
 	if vals == nil {
 		vals = url.Values{}
@@ -161,7 +161,7 @@ func makeTestPNG(t *testing.T, w, h int) []byte {
 }
 
 func TestComposerListsOnlyConnectedChannels(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	conn := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 	reauth := env.seedChannel(t, domain.NetworkInstagram, "Acme IG", "acme-ig", domain.ChannelNeedsReauth)
 	disc := env.seedChannel(t, domain.NetworkFacebookPage, "Acme FB", "acme-fb", domain.ChannelDisconnected)
@@ -189,7 +189,7 @@ func TestComposerListsOnlyConnectedChannels(t *testing.T) {
 }
 
 func TestComposerCharCounter(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 
 	// URL counts as 23 weighted chars regardless of actual length.
@@ -198,7 +198,7 @@ func TestComposerCharCounter(t *testing.T) {
 		"channel_ids": {strconv.FormatInt(xCh.ID, 10)},
 		"text":        {"Check https://example.com/very/long/path/that/exceeds/twenty/three/characters/easily"},
 	}
-	resp, body := postForm(t, env.srv, "/compose/preview", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose/preview", vals)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
@@ -211,7 +211,7 @@ func TestComposerCharCounter(t *testing.T) {
 
 	// Over-limit X post (> 280 weighted chars) gets `over` class and validation message.
 	vals.Set("text", strings.Repeat("a", 281))
-	resp, body = postForm(t, env.srv, "/compose/preview", vals)
+	resp, body = postsPostForm(t, env.srv, "/compose/preview", vals)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
@@ -224,7 +224,7 @@ func TestComposerCharCounter(t *testing.T) {
 }
 
 func TestComposerPreviewPerChannelOverride(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 	fbCh := env.seedChannel(t, domain.NetworkFacebookPage, "Acme FB", "acme-fb", domain.ChannelConnected)
 
@@ -234,7 +234,7 @@ func TestComposerPreviewPerChannelOverride(t *testing.T) {
 		"text":        {strings.Repeat("b", 300)},
 		"override_" + strconv.FormatInt(xCh.ID, 10): {"Short"},
 	}
-	resp, body := postForm(t, env.srv, "/compose/preview", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose/preview", vals)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
@@ -250,7 +250,7 @@ func TestComposerPreviewPerChannelOverride(t *testing.T) {
 }
 
 func TestComposerCreatesDraft(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 
 	vals := url.Values{
@@ -258,7 +258,7 @@ func TestComposerCreatesDraft(t *testing.T) {
 		"text":        {"Hello draft world"},
 		"action":      {"draft"},
 	}
-	resp, _ := postForm(t, env.srv, "/compose", vals)
+	resp, _ := postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expected 303 redirect, got %d", resp.StatusCode)
 	}
@@ -280,7 +280,7 @@ func TestComposerCreatesDraft(t *testing.T) {
 }
 
 func TestComposerSchedulesInDefaultTimezone(t *testing.T) {
-	env := newTestEnv(t, func(c *config.Config) {
+	env := newPostsEnv(t, func(c *config.Config) {
 		c.DefaultTZ = "Asia/Ho_Chi_Minh"
 	}, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
@@ -292,7 +292,7 @@ func TestComposerSchedulesInDefaultTimezone(t *testing.T) {
 		"scheduled_at": {"2030-06-15T16:30"},
 		"action":       {"schedule"},
 	}
-	resp, body := postForm(t, env.srv, "/compose", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d:\n%s", resp.StatusCode, body)
 	}
@@ -311,7 +311,7 @@ func TestComposerSchedulesInDefaultTimezone(t *testing.T) {
 }
 
 func TestComposerQueueMode(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 	_, err := env.eng.SetQueue(context.Background(), xCh.ID, []domain.QueueSlot{
 		{Weekday: time.Monday, TimeOfDay: "09:00"},
@@ -327,7 +327,7 @@ func TestComposerQueueMode(t *testing.T) {
 		"text":        {"Queued post"},
 		"action":      {"queue"},
 	}
-	resp, body := postForm(t, env.srv, "/compose", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d:\n%s", resp.StatusCode, body)
 	}
@@ -342,7 +342,7 @@ func TestComposerQueueMode(t *testing.T) {
 }
 
 func TestComposerPublishNow(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 
 	vals := url.Values{
@@ -350,7 +350,7 @@ func TestComposerPublishNow(t *testing.T) {
 		"text":        {"Publish immediately"},
 		"action":      {"now"},
 	}
-	resp, body := postForm(t, env.srv, "/compose", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d:\n%s", resp.StatusCode, body)
 	}
@@ -365,7 +365,7 @@ func TestComposerPublishNow(t *testing.T) {
 }
 
 func TestComposerValidationErrorsKeepInput(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 
 	// Too-long text for X + missing scheduled_at for schedule mode.
@@ -375,7 +375,7 @@ func TestComposerValidationErrorsKeepInput(t *testing.T) {
 		"text":        {longText},
 		"action":      {"schedule"},
 	}
-	resp, body := postForm(t, env.srv, "/compose", vals)
+	resp, body := postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422, got %d", resp.StatusCode)
 	}
@@ -391,7 +391,7 @@ func TestComposerValidationErrorsKeepInput(t *testing.T) {
 }
 
 func TestComposerEditPrefills(t *testing.T) {
-	env := newTestEnv(t, func(c *config.Config) {
+	env := newPostsEnv(t, func(c *config.Config) {
 		c.DefaultTZ = "Asia/Ho_Chi_Minh"
 	}, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
@@ -436,7 +436,7 @@ func TestComposerEditPrefills(t *testing.T) {
 		"scheduled_at": {"2030-07-02T18:00"},
 		"action":       {"schedule"},
 	}
-	resp, _ = postForm(t, env.srv, "/compose", vals)
+	resp, _ = postsPostForm(t, env.srv, "/compose", vals)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/posts/"+strconv.FormatInt(post.ID, 10) {
 		t.Fatalf("unexpected update redirect: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -450,7 +450,7 @@ func TestComposerEditPrefills(t *testing.T) {
 }
 
 func TestComposerRejectsPublishedEdit(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	xCh := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
 	post, err := env.eng.CreatePost(context.Background(), core.CreatePostInput{
 		Text:    "Already published",
@@ -474,7 +474,7 @@ func TestComposerRejectsPublishedEdit(t *testing.T) {
 }
 
 func TestMediaUploadAndServe(t *testing.T) {
-	env := newTestEnv(t, nil, nil)
+	env := newPostsEnv(t, nil, nil)
 	pngBytes := makeTestPNG(t, 16, 12)
 
 	// Upload a valid PNG.
