@@ -230,8 +230,8 @@ func TestComposerPreviewPerChannelOverride(t *testing.T) {
 
 	// Base text is too long for X (300 chars), but X has a short override ("Short").
 	vals := url.Values{
-		"channel_ids":                               {strconv.FormatInt(xCh.ID, 10), strconv.FormatInt(fbCh.ID, 10)},
-		"text":                                      {strings.Repeat("b", 300)},
+		"channel_ids": {strconv.FormatInt(xCh.ID, 10), strconv.FormatInt(fbCh.ID, 10)},
+		"text":        {strings.Repeat("b", 300)},
 		"override_" + strconv.FormatInt(xCh.ID, 10): {"Short"},
 	}
 	resp, body := postForm(t, env.srv, "/compose/preview", vals)
