@@ -93,3 +93,34 @@ func TestValidateForServe(t *testing.T) {
 		t.Fatalf("normalization failed: %+v", c)
 	}
 }
+
+func TestSecureCookiesIgnoresSchemeCase(t *testing.T) {
+	for base, want := range map[string]bool{
+		"https://post.example.com": true, "HTTPS://post.example.com": true, "Https://post.example.com": true,
+		"http://localhost:8080": false, "HTTP://localhost:8080": false,
+	} {
+		c, err := Load(env(map[string]string{"LAZYPOST_BASE_URL": base}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.SecureCookies(); got != want {
+			t.Errorf("SecureCookies(%q) = %v, want %v", base, got, want)
+		}
+	}
+}
+
+func TestValidateForServeRejectsUnknownTimezone(t *testing.T) {
+	m := map[string]string{"LAZYPOST_MASTER_KEY": validKey(), "LAZYPOST_DEFAULT_TIMEZONE": "Asia/HoChiMinh"}
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "LAZYPOST_DEFAULT_TIMEZONE") {
+		t.Fatalf("a typo in the timezone must fail startup, got %v", err)
+	}
+	m["LAZYPOST_DEFAULT_TIMEZONE"] = "Asia/Ho_Chi_Minh"
+	c, _ = Load(env(m))
+	if err := c.ValidateForServe(); err != nil {
+		t.Fatalf("a valid timezone must pass: %v", err)
+	}
+}

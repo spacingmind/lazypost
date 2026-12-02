@@ -181,3 +181,51 @@ func TestLabelsService(t *testing.T) {
 		t.Fatalf("label cascade: %+v %v", p.Labels, err)
 	}
 }
+
+// TestDisconnectChannelErasesCredentials: disconnecting an account must not
+// leave its (encrypted) tokens in the database; reconnecting stores new ones.
+func TestDisconnectChannelErasesCredentials(t *testing.T) {
+	ctx := context.Background()
+	e, _, _, _ := newEngine(t)
+	exp := time.Now().Add(time.Hour).UTC()
+	ch, err := e.store.UpsertChannel(ctx, domain.Channel{
+		Network: domain.NetworkX, DisplayName: "x", ExternalID: "x-secret", Timezone: "UTC", TokenExpiresAt: &exp,
+	}, []byte("sealed-access-token"), []byte("sealed-refresh-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc, ref, _, err := e.store.ChannelTokens(ctx, ch.ID); err != nil || len(acc) == 0 || len(ref) == 0 {
+		t.Fatalf("setup: tokens must be stored: %v", err)
+	}
+
+	if err := e.DisconnectChannel(ctx, ch.ID); err != nil {
+		t.Fatal(err)
+	}
+	acc, ref, gotExp, err := e.store.ChannelTokens(ctx, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(acc) != 0 || len(ref) != 0 || gotExp != nil {
+		t.Fatalf("disconnect left credentials behind: access=%d refresh=%d expires=%v", len(acc), len(ref), gotExp)
+	}
+	got, _ := e.GetChannel(ctx, ch.ID)
+	if got.Status != domain.ChannelDisconnected {
+		t.Fatalf("status = %s", got.Status)
+	}
+	if err := e.DisconnectChannel(ctx, 999999); err == nil {
+		t.Fatal("disconnecting an unknown channel must fail")
+	}
+
+	// OAuth reconnect restores a working channel.
+	if _, err := e.store.UpsertChannel(ctx, domain.Channel{
+		Network: domain.NetworkX, DisplayName: "x", ExternalID: "x-secret", Timezone: "UTC",
+	}, []byte("new-access"), []byte("new-refresh")); err != nil {
+		t.Fatal(err)
+	}
+	if acc, _, _, _ := e.store.ChannelTokens(ctx, ch.ID); string(acc) != "new-access" {
+		t.Fatalf("reconnect must store new tokens, got %q", acc)
+	}
+	if back, _ := e.GetChannel(ctx, ch.ID); back.Status != domain.ChannelConnected {
+		t.Fatalf("reconnect status = %s", back.Status)
+	}
+}
