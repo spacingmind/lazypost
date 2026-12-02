@@ -1,0 +1,10 @@
+# secrets and local state
+.env
+*.db
+*.db-shm
+*.db-wal
+/data/
+/dist/
+/lazypost
+/coverage.out
+.DS_Store
