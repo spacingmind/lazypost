@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/spacingmind/lazypost/internal/config"
@@ -65,13 +66,19 @@ type Service struct {
 	// verify is a seam that lets tests prove both known and unknown users
 	// go through a password hash comparison. It is VerifyPassword in
 	// production.
-	verify    func(encoded, password string) (bool, error)
+	verify func(encoded, password string) (bool, error)
+	// hash is HashPassword in production; tests count calls to prove that
+	// nothing is hashed at startup.
+	hash func(password string, p HashParams) (string, error)
+
+	dummyOnce sync.Once
 	dummyHash string
 }
 
-// New builds a Service. It eagerly creates a throwaway hash with the same
-// parameters as real passwords; Login compares against it for unknown users
-// so that login timing does not reveal whether an account exists.
+// New builds a Service. Construction is cheap: no password is hashed here.
+// The throwaway hash that Login compares against for unknown users (so that
+// login timing does not reveal whether an account exists) is computed lazily,
+// with the same parameters as real passwords, the first time it is needed.
 func New(db *sql.DB, cfg *config.Config, opts Options) *Service {
 	p := opts.HashParams
 	if p == (HashParams{}) {
@@ -80,7 +87,7 @@ func New(db *sql.DB, cfg *config.Config, opts Options) *Service {
 	if p.KeyLen == 0 {
 		p.KeyLen = 32
 	}
-	if _, err := HashPassword("param-check", p); err != nil {
+	if validateParams(p) != nil {
 		p = DefaultHashParams
 	}
 	now := opts.Now
@@ -91,10 +98,6 @@ func New(db *sql.DB, cfg *config.Config, opts Options) *Service {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	dummy, err := HashPassword("timing-equalization-placeholder", p)
-	if err != nil { // p was validated above; this is unreachable in practice
-		dummy = "$argon2id$v=19$m=32,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	}
 	return &Service{
 		db:         db,
 		cfg:        cfg,
@@ -102,8 +105,20 @@ func New(db *sql.DB, cfg *config.Config, opts Options) *Service {
 		hashParams: p,
 		logger:     logger,
 		verify:     VerifyPassword,
-		dummyHash:  dummy,
+		hash:       HashPassword,
 	}
+}
+
+// dummy returns the hash used to equalize timing for unknown users.
+func (s *Service) dummy() string {
+	s.dummyOnce.Do(func() {
+		h, err := s.hash("timing-equalization-placeholder", s.hashParams)
+		if err != nil { // parameters were validated in New; unreachable in practice
+			h = "$argon2id$v=19$m=32,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		}
+		s.dummyHash = h
+	})
+	return s.dummyHash
 }
 
 // SetPassword creates or updates the single admin user and invalidates every
@@ -112,7 +127,7 @@ func (s *Service) SetPassword(ctx context.Context, password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
-	hash, err := HashPassword(password, s.hashParams)
+	hash, err := s.hash(password, s.hashParams)
 	if err != nil {
 		return fmt.Errorf("auth: hash password: %w", err)
 	}
@@ -187,7 +202,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	}
 	// Always run the same (expensive) verification even for unknown users.
 	if errors.Is(err, sql.ErrNoRows) {
-		stored = s.dummyHash
+		stored = s.dummy()
 	}
 	ok, err := s.verify(stored, password)
 	if err != nil {

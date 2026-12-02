@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -25,8 +26,12 @@ const MinPasswordLength = 12
 var ErrPasswordTooShort = errors.New("password must be at least 12 characters")
 
 // HashParams are the argon2id parameters used when hashing a password.
-// The defaults follow the OWASP 2024 recommendation for a single server
-// (64 MiB, 3 passes, 2 lanes); tests shrink them via Options.
+// The defaults are the OWASP Password Storage Cheat Sheet profile
+// m=19 MiB, t=2, p=1: strong enough for one admin account, and light enough
+// that a login does not balloon the resident memory of a small server (a
+// 64 MiB profile pushed idle RSS from ~18 MB to over 200 MB). The parameters
+// are encoded in every hash, so hashes made with other parameters keep
+// verifying. Tests shrink them via Options.
 type HashParams struct {
 	MemoryKiB uint32
 	Time      uint32
@@ -34,8 +39,8 @@ type HashParams struct {
 	KeyLen    uint32
 }
 
-// DefaultHashParams are the production argon2id parameters (m=64 MiB, t=3, p=2).
-var DefaultHashParams = HashParams{MemoryKiB: 64 * 1024, Time: 3, Threads: 2, KeyLen: 32}
+// DefaultHashParams are the production argon2id parameters (m=19 MiB, t=2, p=1).
+var DefaultHashParams = HashParams{MemoryKiB: 19 * 1024, Time: 2, Threads: 1, KeyLen: 32}
 
 // testHashParams are cheap argon2id parameters used by tests so the suite
 // stays fast; never used outside tests.
@@ -43,13 +48,27 @@ var testHashParams = HashParams{MemoryKiB: 32, Time: 1, Threads: 1, KeyLen: 32}
 
 const saltLen = 16
 
+// validateParams is the cheap parameter check (no hashing involved).
+func validateParams(p HashParams) error {
+	if p.MemoryKiB < 8*uint32(p.Threads) || p.Time < 1 || p.Threads < 1 || p.KeyLen < 4 {
+		return fmt.Errorf("auth: invalid argon2id parameters %+v", p)
+	}
+	return nil
+}
+
+// releaseMemory hands the argon2 working memory (tens of MiB) back to the
+// operating system right after a hash or verification. Without it the Go
+// runtime keeps the freed heap resident for minutes and idle RSS stays high.
+func releaseMemory() { debug.FreeOSMemory() }
+
 // HashPassword hashes password with argon2id and returns a PHC-style encoded
 // string: $argon2id$v=19$m=<KiB>,t=<t>,p=<p>$<salt b64>$<hash b64>
 // (unpadded base64, as in the reference implementation).
 func HashPassword(password string, p HashParams) (string, error) {
-	if p.MemoryKiB < 8*uint32(p.Threads) || p.Time < 1 || p.Threads < 1 || p.KeyLen < 4 {
-		return "", fmt.Errorf("auth: invalid argon2id parameters %+v", p)
+	if err := validateParams(p); err != nil {
+		return "", err
 	}
+	defer releaseMemory()
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -69,6 +88,7 @@ func VerifyPassword(encoded, password string) (ok bool, err error) {
 	if err != nil {
 		return false, nil
 	}
+	defer releaseMemory()
 	got := argon2.IDKey([]byte(password), salt, p.Time, p.MemoryKiB, p.Threads, p.KeyLen)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

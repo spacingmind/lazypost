@@ -246,7 +246,7 @@ The resilient unit is the whole data directory plus the master key, stored separ
 ## Security model
 
 - OAuth tokens and webhook secrets are encrypted at rest with AES-256-GCM keyed by `LAZYPOST_MASTER_KEY`; the server refuses to start without it.
-- The admin password is stored as an argon2id hash (64 MiB, t=3), never in plaintext; API tokens are hashed, shown only once at creation, and can be revoked.
+- The admin password is stored as an argon2id hash (OWASP profile: 19 MiB, t=2, p=1), never in plaintext; API tokens are hashed, shown only once at creation, and can be revoked.
 - Session cookies are `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS; unsafe web requests require a CSRF token; login is rate limited.
 - OAuth uses `state` (plus PKCE S256 for X); redirect URIs are derived only from `LAZYPOST_BASE_URL`.
 - Media-by-URL and webhook targets go through an SSRF guard: no loopback, private, link-local, CGNAT or metadata addresses, no redirects into those ranges, with size caps and timeouts.
@@ -265,9 +265,15 @@ Packages and sub-tasks are described in [`docs/plans/v0.1.md`](docs/plans/v0.1.m
 
 ### Idle memory
 
-<!-- rss:start -->TBD<!-- rss:end -->
+<!-- rss:start -->Docker image (16.1 MB, distroless, Linux): 7.2 MiB idle, 7.0 MiB right after a login, 8.2 MiB after four logins (8.1 MiB after a restart)<!-- rss:end -->
 
-Target: well under 100 MB RSS idle (AC 11). The maintainer fills in the measured value after building the release image.
+Measured on 2026-12-02 with the image built from this repository and run with the `compose.yaml` hardening flags (`--read-only`, `--cap-drop ALL`, `no-new-privileges`), memory read with `docker stats --no-stream` (cgroup memory) at each step: first start (which hashes `LAZYPOST_ADMIN_PASSWORD` once), 15 s idle, right after a browser-style login (login page, CSRF cookie, `POST /login`, then `/posts`, `/compose`, `/calendar`, `/channels`, `/settings`), 30 s later, and after three more logins. The target is well under 100 MB (AC 11).
+
+Notes:
+
+- Password hashing uses the OWASP argon2id profile (19 MiB, t=2, p=1), computes nothing at startup, hashes `LAZYPOST_ADMIN_PASSWORD` only on the very first start (when no admin exists yet), and returns the hashing working set to the OS right after each hash/verify. An earlier 64 MiB profile pushed resident memory above 200 MB after one login.
+- A native macOS binary shows more in `ps` RSS (about 39 MB idle, 59 MB after a login in the same test) because macOS keeps freed pages counted in RSS until memory pressure; Linux, including the Docker image, drops them.
+- To reproduce: `docker build -t lazypost . && docker run -d --name lzp -p 127.0.0.1:8080:8080 -e LAZYPOST_MASTER_KEY=$(openssl rand -base64 32) -e LAZYPOST_ADMIN_PASSWORD='a long password' lazypost && docker stats --no-stream lzp`.
 
 ## License
 
