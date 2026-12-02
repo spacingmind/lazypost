@@ -69,7 +69,7 @@ func VerifyPassword(encoded, password string) (ok bool, err error) {
 	if err != nil {
 		return false, nil
 	}
-	got := argon2.IDKey([]byte(password), salt, p.Time, p.MemoryKiB, p.Threads, uint32(len(want)))
+	got := argon2.IDKey([]byte(password), salt, p.Time, p.MemoryKiB, p.Threads, p.KeyLen)
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
@@ -129,5 +129,9 @@ func parseHash(encoded string) (p HashParams, salt, hash []byte, err error) {
 	if hash, err = base64.RawStdEncoding.DecodeString(parts[5]); err != nil {
 		return HashParams{}, nil, nil, errors.New("auth: malformed argon2id hash")
 	}
-	return HashParams{MemoryKiB: m, Time: t, Threads: threads, KeyLen: uint32(len(hash))}, salt, hash, nil
+	if len(salt) < 8 || len(salt) > 64 || len(hash) < 4 || len(hash) > 1024 {
+		return HashParams{}, nil, nil, errors.New("auth: implausible argon2id salt or hash length")
+	}
+	// len(hash) was bounded to 4..1024 above, so the conversion cannot overflow.
+	return HashParams{MemoryKiB: m, Time: t, Threads: threads, KeyLen: uint32(len(hash))}, salt, hash, nil //nolint:gosec // bounded by the length check directly above
 }
