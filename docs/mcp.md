@@ -41,7 +41,7 @@ Most MCP clients accept this shape (replace the URL and token):
 }
 ```
 
-Use the HTTPS public URL that matches `LAZYPOST_BASE_URL`: the server validates the `Origin` header against that origin (extra origins can be allowed by the application configuration), so a browser-based client on a different origin is rejected. Sessions are advertised with `Mcp-Session-Id` on `initialize`; send that header on subsequent requests and use `DELETE /mcp` to close the session.
+Use the HTTPS public URL that matches `LAZYPOST_BASE_URL`: the server validates the `Origin` header against that origin, so a browser-based client on a different origin is rejected (requests without an `Origin` header, such as CLI and agent clients, are accepted; there is currently no setting to allow additional origins). Each token is limited to 120 JSON-RPC messages per minute (a batch counts once per message, and a batch may contain at most 20 messages); beyond that the server answers `429` with `Retry-After`. Sessions are advertised with `Mcp-Session-Id` on `initialize`; send that header on subsequent requests and use `DELETE /mcp` to close the session.
 
 ## Tools
 

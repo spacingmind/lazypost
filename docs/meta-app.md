@@ -39,7 +39,7 @@ export LAZYPOST_META_GRAPH_VERSION='v23.0'   # optional
 export LAZYPOST_BASE_URL='https://lazypost.example.com'
 ```
 
-Restart lazypost, then use **Channels → Connect Meta**. The setup page lists every Page you manage plus each Page's linked Instagram professional account.
+Restart lazypost, then click **Connect Facebook Pages & Instagram** on the Channels page. After you approve the permissions at Meta, lazypost connects **every** Page you granted access to, plus each Page's linked Instagram professional account, in one step (there is no selection page: to skip a Page, deselect it in Meta's permission dialog, or disconnect it afterwards on the Channels page).
 
 ## 4. Public media is required for Instagram
 
