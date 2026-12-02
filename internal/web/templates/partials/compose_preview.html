@@ -1,0 +1,27 @@
+{{define "compose_preview"}}
+{{if not .Channels}}
+  <p class="muted">Select one or more channels to see character counts and network checks.</p>
+{{else}}
+  <div class="preview-list">
+    {{range .Channels}}
+      <div class="preview-item{{if .Invalid}} is-invalid{{end}}">
+        <div class="row spread">
+          <div>
+            <strong>{{.DisplayName}}</strong>
+            <span class="badge info">{{.NetworkLabel}}</span>
+          </div>
+          <div class="row">
+            <span class="counter{{if .Invalid}} over{{end}}">{{.Used}} / {{.Limit}} chars</span>
+            <span class="counter{{if gt .MediaCount .MaxImages}} over{{end}}">{{.MediaCount}} / {{.MaxImages}} images{{if .RequiresImg}} (min 1){{end}}</span>
+          </div>
+        </div>
+        {{if .Messages}}
+          <ul class="field-error-list">
+            {{range .Messages}}<li>{{.}}</li>{{end}}
+          </ul>
+        {{end}}
+      </div>
+    {{end}}
+  </div>
+{{end}}
+{{end}}

@@ -1,4 +1,141 @@
 {{define "content"}}
-<h1>Compose</h1>
-<p class="muted">This page is not built yet.</p>
+<div class="row spread">
+  <h1>{{if gt .Data.EditID 0}}Edit post{{else}}Compose{{end}}</h1>
+  <a href="/posts" class="btn">Back to posts</a>
+</div>
+
+{{if .Data.SummaryErrors}}
+<div class="flash error" role="alert">
+  <strong>Please fix the following:</strong>
+  <ul class="error-list">
+    {{range .Data.SummaryErrors}}<li>{{.}}</li>{{end}}
+  </ul>
+</div>
+{{end}}
+
+<form id="compose-form" method="post" action="/compose" class="composer-form">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  {{if gt .Data.EditID 0}}<input type="hidden" name="edit_id" value="{{.Data.EditID}}">{{end}}
+
+  <section class="card">
+    <label for="compose-text">Post text</label>
+    <textarea id="compose-text" name="text" rows="5" placeholder="Write your post...">{{.Data.BaseText}}</textarea>
+  </section>
+
+  <section class="card">
+    <h2>Channels</h2>
+    {{if .Data.TargetsError}}<p class="field-error" role="alert">{{.Data.TargetsError}}</p>{{end}}
+    {{if not .Data.Channels}}
+      <p class="muted">No channels connected yet. <a href="/channels">Connect a channel</a> first.</p>
+    {{else}}
+      <div class="channel-list">
+        {{range .Data.Channels}}
+          <div class="channel-item{{if not .Connected}} is-disabled{{end}}">
+            <div class="channel-header">
+              <label class="checkbox-label">
+                {{if .Connected}}
+                  <input type="checkbox" name="channel_ids" value="{{.ID}}"{{if .Selected}} checked{{end}}>
+                {{else}}
+                  <input type="checkbox" disabled>
+                {{end}}
+                {{if .AvatarURL}}
+                  <img class="avatar avatar-sm" src="{{.AvatarURL}}" alt="">
+                {{else}}
+                  <span class="avatar avatar-sm avatar-initials" aria-hidden="true">{{.Initials}}</span>
+                {{end}}
+                <span class="channel-meta">
+                  <strong>{{.DisplayName}}</strong>
+                  {{if .Handle}}<span class="muted">{{.Handle}}</span>{{end}}
+                </span>
+                <span class="badge info">{{.NetworkLabel}}</span>
+              </label>
+              {{if not .Connected}}
+                <span class="hint">{{.StatusHint}}</span>
+              {{end}}
+            </div>
+            {{if .Errors}}
+              <ul class="field-error-list" role="alert">
+                {{range .Errors}}<li>{{.}}</li>{{end}}
+              </ul>
+            {{end}}
+            {{if .Connected}}
+              <details class="override-details"{{if .OpenOverride}} open{{end}}>
+                <summary>Custom text for {{.DisplayName}}</summary>
+                <label for="override-{{.ID}}">Text override (optional)</label>
+                <textarea id="override-{{.ID}}" name="override_{{.ID}}" rows="3" placeholder="Leave blank to use base text">{{.OverrideText}}</textarea>
+              </details>
+            {{end}}
+          </div>
+        {{end}}
+      </div>
+    {{end}}
+  </section>
+
+  <section class="card" aria-live="polite">
+    <h2>Live preview &amp; limits</h2>
+    <div id="compose-preview"
+         hx-post="/compose/preview"
+         hx-include="#compose-form"
+         hx-trigger="input changed delay:300ms from:#compose-form textarea, keyup delay:300ms from:#compose-form textarea, change from:#compose-form input[type=checkbox], mediaChanged from:body"
+         hx-swap="innerHTML">
+      {{template "compose_preview" .Data.Preview}}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Media</h2>
+    {{if .Data.MediaErrors}}
+      <ul class="field-error-list" role="alert">
+        {{range .Data.MediaErrors}}<li>{{.}}</li>{{end}}
+      </ul>
+    {{end}}
+    <div id="media-list" class="media-list">
+      {{range .Data.Media}}{{template "compose_media_item" .}}{{end}}
+    </div>
+    <div class="media-upload-row">
+      <label for="media-file">Attach image (JPEG, PNG, GIF)</label>
+      <div class="row">
+        <input id="media-file" type="file" name="file" accept="image/jpeg,image/png,image/gif">
+        <button type="button" class="btn"
+                hx-post="/compose/media"
+                hx-encoding="multipart/form-data"
+                hx-include="#media-file, input[name='csrf_token']"
+                hx-target="#media-list"
+                hx-swap="beforeend">Upload image</button>
+      </div>
+    </div>
+  </section>
+
+  {{if .Data.Labels}}
+  <section class="card">
+    <h2>Labels</h2>
+    {{if .Data.LabelsError}}<p class="field-error" role="alert">{{.Data.LabelsError}}</p>{{end}}
+    <div class="label-picks">
+      {{range .Data.Labels}}
+        <label class="checkbox-pill">
+          <input type="checkbox" name="label_ids" value="{{.ID}}"{{if .Selected}} checked{{end}}>
+          <span>{{.Name}}</span>
+        </label>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+
+  <section class="card">
+    <h2>Schedule</h2>
+    <label for="scheduled-at">Publish date &amp; time</label>
+    <input id="scheduled-at" type="datetime-local" name="scheduled_at" value="{{.Data.ScheduledLocal}}">
+    <p class="hint">Times are in {{.Data.Timezone}}.</p>
+    {{if .Data.ScheduledError}}<p class="field-error" role="alert">{{.Data.ScheduledError}}</p>{{end}}
+  </section>
+
+  <div class="composer-actions">
+    <button type="submit" name="action" value="now" class="btn primary">Publish now</button>
+    <button type="submit" name="action" value="schedule" class="btn">Schedule</button>
+    <button type="submit" name="action" value="queue" class="btn">Add to queue</button>
+    <button type="submit" name="action" value="draft" class="btn">Save draft</button>
+  </div>
+</form>
+
+<script src="/static/composer.js" defer></script>
 {{end}}
