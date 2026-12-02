@@ -28,8 +28,9 @@ func (s *Engine) SetChannelTimezone(ctx context.Context, id int64, tz string) er
 	return s.store.SetChannelTimezone(ctx, id, tz)
 }
 
-// DisconnectChannel marks the channel disconnected; it can no longer be
-// targeted by new posts.
+// DisconnectChannel marks the channel disconnected and erases its stored
+// credentials; it can no longer be targeted by new posts. Reconnecting goes
+// through the OAuth flow again.
 func (s *Engine) DisconnectChannel(ctx context.Context, id int64) error {
-	return s.store.SetChannelStatus(ctx, id, domain.ChannelDisconnected)
+	return s.store.DisconnectChannel(ctx, id)
 }

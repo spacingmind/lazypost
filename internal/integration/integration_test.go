@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -601,5 +602,34 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 			!strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'self'") {
 			t.Errorf("%s: missing security headers: %v", path, resp.Header)
 		}
+	}
+}
+
+// TestRunReturnsWhenListenFails: if the HTTP listener cannot start (port in
+// use), Run must return the error promptly and stop the scheduler and webhook
+// workers instead of hanging with background publishing still active.
+func TestRunReturnsWhenListenFails(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = busy.Close() }()
+
+	cfg := testConfig(t, filepath.Join(t.TempDir(), "x.db"), map[string]string{"LAZYPOST_LISTEN": busy.Addr().String()})
+	a, err := app.New(context.Background(), cfg, app.Options{Logger: quiet, HashParams: fastHash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+
+	done := make(chan error, 1)
+	go func() { done <- a.Run(context.Background()) }() // never canceled: only the bind failure can end it
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "address already in use") {
+			t.Fatalf("expected a bind error, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run hangs after the listener failed: background workers were not stopped")
 	}
 }

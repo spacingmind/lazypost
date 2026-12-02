@@ -118,6 +118,9 @@ func (c *Config) ValidateForServe() error {
 			return fmt.Errorf("LAZYPOST_PUBLIC_MEDIA_BASE_URL %q must be an absolute https URL", c.PublicMediaBaseURL)
 		}
 	}
+	if _, err := time.LoadLocation(c.DefaultTZ); err != nil {
+		return fmt.Errorf("LAZYPOST_DEFAULT_TIMEZONE %q is not a valid IANA timezone (e.g. UTC, Asia/Ho_Chi_Minh): %w", c.DefaultTZ, err)
+	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 	default:
@@ -127,7 +130,9 @@ func (c *Config) ValidateForServe() error {
 }
 
 // SecureCookies reports whether session cookies must carry the Secure flag.
-func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.BaseURL, "https://") }
+func (c *Config) SecureCookies() bool {
+	return strings.HasPrefix(strings.ToLower(c.BaseURL), "https://")
+}
 
 func parseBool(s string) (bool, error) {
 	s = strings.TrimSpace(s)

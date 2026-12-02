@@ -87,6 +87,19 @@ func (s *Store) SetChannelStatus(ctx context.Context, id int64, st domain.Channe
 	return affected(res, "set channel status")
 }
 
+// DisconnectChannel marks the channel disconnected and erases its stored
+// credentials (both encrypted token blobs and the expiry), so nothing usable
+// stays in the database or its backups after the user disconnects an account.
+func (s *Store) DisconnectChannel(ctx context.Context, id int64) error {
+	res, err := s.exec(ctx, `UPDATE channels SET status = 'disconnected',
+		access_token_enc = NULL, refresh_token_enc = NULL, token_expires_at = NULL, updated_at = ?
+		WHERE id = ?`, unix(nowUTC()), id)
+	if err != nil {
+		return err
+	}
+	return affected(res, "disconnect channel")
+}
+
 // UpsertChannel inserts or updates the channel identified by
 // (workspace, network, external_id) — the key an OAuth exchange returns —
 // with already-encrypted token blobs (see the package comment for the

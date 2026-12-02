@@ -235,11 +235,15 @@ func (a *App) Run(ctx context.Context) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    1 << 20,
 	}
+	// The workers get their own cancelable context so they also stop when the
+	// HTTP listener fails (e.g. the port is in use), not only on a signal.
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
 	var wg sync.WaitGroup
 	wg.Add(3)
-	go func() { defer wg.Done(); _ = a.Scheduler.Run(ctx) }()
-	go func() { defer wg.Done(); a.Webhooks.Run(ctx) }()
-	go func() { defer wg.Done(); a.purgeSessions(ctx) }()
+	go func() { defer wg.Done(); _ = a.Scheduler.Run(runCtx) }()
+	go func() { defer wg.Done(); a.Webhooks.Run(runCtx) }()
+	go func() { defer wg.Done(); a.purgeSessions(runCtx) }()
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -250,6 +254,7 @@ func (a *App) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	case runErr = <-errc:
 	}
+	stop()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && runErr == nil {
