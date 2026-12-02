@@ -17,6 +17,12 @@ type toolDef struct {
 
 func withLimits(desc string) string { return desc + "\n\n" + networkLimitsText }
 
+// reviewNotice is appended to the descriptions of tools that create or
+// schedule posts so agents know a human may have to approve the result.
+const reviewNotice = "Posts created or scheduled through MCP wait for human review (status pending_review) and are not published until a human approves them, unless the server has review turned off."
+
+func withReviewNotice(desc string) string { return withLimits(desc + "\n\n" + reviewNotice) }
+
 func jsonObject(properties map[string]any, required ...string) map[string]any {
 	m := map[string]any{
 		"type":                 "object",
@@ -106,7 +112,7 @@ func allTools() []toolDef {
 		},
 		{
 			Name:        "create_post",
-			Description: withLimits("Save a draft post for one or more channels. Nothing is published until schedule_post or add_to_queue is called."),
+			Description: withReviewNotice("Save a draft post for one or more channels. Nothing is published until schedule_post or add_to_queue is called."),
 			InputSchema: jsonObject(map[string]any{
 				"text":             propText(),
 				"channel_ids":      propChannelIDs(),
@@ -118,7 +124,7 @@ func allTools() []toolDef {
 		},
 		{
 			Name:        "schedule_post",
-			Description: withLimits("Schedule a post at a fixed time. Either create and schedule in one call (text/channel_ids + scheduled_at), or schedule an existing draft (post_id + scheduled_at). Set publish_now to publish as soon as possible instead of scheduling."),
+			Description: withReviewNotice("Schedule a post at a fixed time. Either create and schedule in one call (text/channel_ids + scheduled_at), or schedule an existing draft (post_id + scheduled_at). Set publish_now to publish as soon as possible instead of scheduling."),
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -143,7 +149,7 @@ func allTools() []toolDef {
 		},
 		{
 			Name:        "add_to_queue",
-			Description: withLimits("Add a post to a channel's queue. Either create and queue in one call (text/channel_ids), or queue an existing draft (post_id). The next free slot is computed in the channel's timezone."),
+			Description: withReviewNotice("Add a post to a channel's queue. Either create and queue in one call (text/channel_ids), or queue an existing draft (post_id). The next free slot is computed in the channel's timezone."),
 			InputSchema: jsonObject(map[string]any{
 				"post_id":          propPostID(),
 				"text":             propText(),
@@ -252,13 +258,52 @@ func allTools() []toolDef {
 	}
 }
 
+// approvalTools are advertised only when the mcp_can_approve setting is true:
+// an agent must not be able to approve its own posts by default.
+func approvalTools() []toolDef {
+	return []toolDef{
+		{
+			Name:        "approve_post",
+			Description: withLimits("Approve a post in pending_review, keeping the mode and timing originally requested. Only a human-enabled server offers this tool."),
+			InputSchema: jsonObject(map[string]any{
+				"post_id": propPostID(),
+			}, "post_id"),
+		},
+		{
+			Name:        "reject_post",
+			Description: withLimits("Reject a post in pending_review and release the queue slot it held. An optional note is stored on the post."),
+			InputSchema: jsonObject(map[string]any{
+				"post_id": propPostID(),
+				"note":    propString("Optional reviewer note."),
+			}, "post_id"),
+		},
+	}
+}
+
+func toolsFor(canApprove bool) []toolDef {
+	defs := allTools()
+	if canApprove {
+		defs = append(defs, approvalTools()...)
+	}
+	return defs
+}
+
+func isApprovalTool(name string) bool { return name == "approve_post" || name == "reject_post" }
+
 func isKnownTool(name string) bool {
-	for _, t := range allTools() {
+	for _, t := range append(allTools(), approvalTools()...) {
 		if t.Name == name {
 			return true
 		}
 	}
 	return false
+}
+
+// canApprove reads the per-server setting that allows MCP agents to approve
+// posts. Any read failure leaves the tools disabled (fail closed).
+func (h *handler) canApprove(ctx context.Context) bool {
+	value, found, err := h.svc.GetSetting(ctx, core.SettingMCPCanApprove)
+	return err == nil && found && value == "true"
 }
 
 // callTool decodes arguments, invokes the service and returns the structured
@@ -297,6 +342,7 @@ func (h *handler) callTool(ctx context.Context, name string, rawArgs []byte) (an
 			LabelIDs:       args.LabelIDs,
 			Mode:           core.ModeDraft,
 			IdempotencyKey: args.IdempotencyKey,
+			Source:         core.SourceMCP,
 		})
 		if err != nil {
 			return nil, err
@@ -414,6 +460,36 @@ func (h *handler) callTool(ctx context.Context, name string, rawArgs []byte) (an
 		}
 		return h.setQueue(ctx, args)
 
+	case "approve_post":
+		var args reviewArgs
+		if aerr := decodeArgs(rawArgs, &args); aerr != nil {
+			return nil, aerr
+		}
+		id, aerr := requiredPostID(&postIDArgs{PostID: args.PostID})
+		if aerr != nil {
+			return nil, aerr
+		}
+		post, err := h.svc.ApprovePost(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return postDTOFrom(post), nil
+
+	case "reject_post":
+		var args reviewArgs
+		if aerr := decodeArgs(rawArgs, &args); aerr != nil {
+			return nil, aerr
+		}
+		id, aerr := requiredPostID(&postIDArgs{PostID: args.PostID})
+		if aerr != nil {
+			return nil, aerr
+		}
+		post, err := h.svc.RejectPost(ctx, id, stringValue(args.Note))
+		if err != nil {
+			return nil, err
+		}
+		return postDTOFrom(post), nil
+
 	case "list_labels":
 		var args listLabelsArgs
 		if aerr := decodeArgs(rawArgs, &args); aerr != nil {
@@ -441,7 +517,7 @@ func (h *handler) schedulePost(ctx context.Context, args scheduleArgs) (any, err
 		if *args.PostID <= 0 {
 			return nil, argError("post_id must be a positive integer")
 		}
-		in := core.UpdatePostInput{Text: args.Text}
+		in := core.UpdatePostInput{Text: args.Text, Source: core.SourceMCP}
 		if args.ChannelIDs != nil || args.PerChannelText != nil {
 			if args.ChannelIDs == nil {
 				return nil, argError("channel_ids is required when per_channel_text is set")
@@ -493,6 +569,7 @@ func (h *handler) schedulePost(ctx context.Context, args scheduleArgs) (any, err
 		MediaIDs:       sliceValue(args.MediaIDs),
 		LabelIDs:       sliceValue(args.LabelIDs),
 		IdempotencyKey: args.IdempotencyKey,
+		Source:         core.SourceMCP,
 	}
 	if publishNow {
 		in.Mode = core.ModeNow
@@ -517,7 +594,7 @@ func (h *handler) addToQueue(ctx context.Context, args queueArgs) (any, error) {
 			return nil, argError("post_id must be a positive integer")
 		}
 		mode := core.ModeQueue
-		post, err := h.svc.UpdatePost(ctx, *args.PostID, core.UpdatePostInput{Mode: &mode})
+		post, err := h.svc.UpdatePost(ctx, *args.PostID, core.UpdatePostInput{Mode: &mode, Source: core.SourceMCP})
 		if err != nil {
 			return nil, err
 		}
@@ -534,6 +611,7 @@ func (h *handler) addToQueue(ctx context.Context, args queueArgs) (any, error) {
 		LabelIDs:       args.LabelIDs,
 		Mode:           core.ModeQueue,
 		IdempotencyKey: args.IdempotencyKey,
+		Source:         core.SourceMCP,
 	})
 	if err != nil {
 		return nil, err
@@ -592,7 +670,7 @@ func (h *handler) updatePost(ctx context.Context, args updateArgs) (any, error) 
 	if aerr != nil {
 		return nil, aerr
 	}
-	in := core.UpdatePostInput{Text: args.Text}
+	in := core.UpdatePostInput{Text: args.Text, Source: core.SourceMCP}
 	if args.ScheduledAt != nil {
 		at, aerr := parseRFC3339("scheduled_at", args.ScheduledAt)
 		if aerr != nil {

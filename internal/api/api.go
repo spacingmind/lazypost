@@ -91,6 +91,8 @@ var routeTable = []route{
 	{http.MethodDelete, "/api/v1/posts/{id}", true, (*handler).handleDeletePost},
 	{http.MethodPost, "/api/v1/posts/{id}/cancel", true, (*handler).handleCancelPost},
 	{http.MethodPost, "/api/v1/posts/{id}/retry", true, (*handler).handleRetryPost},
+	{http.MethodPost, "/api/v1/posts/{id}/approve", true, (*handler).handleApprovePost},
+	{http.MethodPost, "/api/v1/posts/{id}/reject", true, (*handler).handleRejectPost},
 
 	{http.MethodPost, "/api/v1/media", true, (*handler).handleUploadMedia},
 	{http.MethodPost, "/api/v1/media/import", true, (*handler).handleImportMedia},

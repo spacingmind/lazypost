@@ -2,7 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,6 +36,7 @@ func (h *handler) handleCreatePost(w http.ResponseWriter, r *http.Request) {
 		Mode:           mode,
 		ScheduledAt:    timePtrUTC(req.ScheduledAt),
 		IdempotencyKey: key,
+		Source:         core.SourceAPI,
 	}
 	post, err := h.svc.CreatePost(r.Context(), in)
 	if err != nil {
@@ -122,6 +126,7 @@ func (h *handler) handleUpdatePost(w http.ResponseWriter, r *http.Request) {
 	in := core.UpdatePostInput{
 		Text:        req.Text,
 		ScheduledAt: timePtrUTC(req.ScheduledAt),
+		Source:      core.SourceAPI,
 	}
 	if req.Targets != nil {
 		targets := targetInputsFrom(*req.Targets)
@@ -169,6 +174,49 @@ func (h *handler) handleRetryPost(w http.ResponseWriter, r *http.Request) {
 	h.postAction(w, r, h.svc.RetryFailedTargets)
 }
 
+func (h *handler) handleApprovePost(w http.ResponseWriter, r *http.Request) {
+	h.postAction(w, r, h.svc.ApprovePost)
+}
+
+// handleRejectPost takes an optional {"note":"..."} body; an empty body is a
+// rejection without a note.
+func (h *handler) handleRejectPost(w http.ResponseWriter, r *http.Request) {
+	id, herr := pathID(r)
+	if herr != nil {
+		h.writeError(w, r, herr)
+		return
+	}
+	var req rejectPostRequest
+	if herr := h.decodeOptionalJSON(w, r, &req); herr != nil {
+		h.writeError(w, r, herr)
+		return
+	}
+	post, err := h.svc.RejectPost(r.Context(), id, req.Note)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, postDTOFrom(post))
+}
+
+// decodeOptionalJSON decodes at most one JSON object, treating an empty body
+// as an omitted object. Unknown fields and trailing data are still rejected.
+func (h *handler) decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) *httpError {
+	r.Body = http.MaxBytesReader(w, r.Body, h.maxBody)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return decodeError(err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return badRequest("request body must contain a single JSON object")
+	}
+	return nil
+}
+
 // postAction runs a post transition that returns the updated post.
 func (h *handler) postAction(w http.ResponseWriter, r *http.Request, fn func(context.Context, int64) (domain.Post, error)) {
 	id, herr := pathID(r)
@@ -205,7 +253,8 @@ func parseStatuses(r *http.Request) ([]domain.PostStatus, *httpError) {
 func validPostStatus(s domain.PostStatus) bool {
 	switch s {
 	case domain.PostDraft, domain.PostScheduled, domain.PostQueued, domain.PostPublishing,
-		domain.PostPublished, domain.PostPartiallyFailed, domain.PostFailed, domain.PostCanceled:
+		domain.PostPublished, domain.PostPartiallyFailed, domain.PostFailed, domain.PostCanceled,
+		domain.PostPendingReview, domain.PostRejected:
 		return true
 	default:
 		return false

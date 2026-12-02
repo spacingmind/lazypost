@@ -648,3 +648,178 @@ func TestMCPRateLimit(t *testing.T) {
 		t.Fatalf("a 3-message batch with 1 token left must be limited, got %d", resp.StatusCode)
 	}
 }
+
+// ---- review gate ----------------------------------------------------------
+
+func listToolNames(t *testing.T, ts *httptest.Server) map[string]string {
+	t.Helper()
+	_, body := send(t, ts, http.MethodPost, rpcMessage(1, "tools/list", nil), authHeaders(nil))
+	env := decodeEnvelope(t, body)
+	if env.Error != nil {
+		t.Fatalf("tools/list error: %d %s", env.Error.Code, env.Error.Message)
+	}
+	var listed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(env.Result, &listed); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	out := make(map[string]string, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		out[tool.Name] = tool.Description
+	}
+	return out
+}
+
+func pendingPost(svc *fakeService) int64 {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	svc.nextID++
+	svc.posts[svc.nextID] = domain.Post{
+		ID: svc.nextID, Status: domain.PostPendingReview, BaseText: "held",
+		Targets: []domain.Target{{ID: svc.nextID * 100, PostID: svc.nextID, ChannelID: 1, Status: domain.TargetScheduled}},
+	}
+	return svc.nextID
+}
+
+func TestMCPApproveDisabledByDefault(t *testing.T) {
+	svc := newFakeService() // mcp_can_approve=false
+	ts := newTestServer(t, svc, Options{})
+	id := pendingPost(svc)
+
+	tools := listToolNames(t, ts)
+	for _, name := range []string{"approve_post", "reject_post"} {
+		if _, ok := tools[name]; ok {
+			t.Errorf("%s is listed while mcp_can_approve is false", name)
+		}
+	}
+
+	for i, name := range []string{"approve_post", "reject_post"} {
+		_, body := send(t, ts, http.MethodPost, toolCall(10+i, name, map[string]any{"post_id": id}), authHeaders(nil))
+		env := decodeEnvelope(t, body)
+		if env.Error == nil {
+			t.Fatalf("tools/call %s succeeded with approval disabled: %s", name, body)
+		}
+	}
+	svc.mu.Lock()
+	got := svc.posts[id].Status
+	svc.settings[core.SettingMCPCanApprove] = "yes" // a malformed value fails closed too
+	svc.mu.Unlock()
+	if got != domain.PostPendingReview {
+		t.Fatalf("post status = %s, want it untouched", got)
+	}
+	if _, ok := listToolNames(t, ts)["approve_post"]; ok {
+		t.Error("approve_post listed for a non-true setting value")
+	}
+}
+
+func TestMCPApproveEnabledBySetting(t *testing.T) {
+	svc := newFakeService()
+	svc.settings[core.SettingMCPCanApprove] = "true"
+	ts := newTestServer(t, svc, Options{})
+
+	tools := listToolNames(t, ts)
+	for _, name := range []string{"approve_post", "reject_post"} {
+		if _, ok := tools[name]; !ok {
+			t.Fatalf("%s missing from tools/list while mcp_can_approve is true", name)
+		}
+	}
+
+	approveID, rejectID := pendingPost(svc), pendingPost(svc)
+	_, body := send(t, ts, http.MethodPost, toolCall(2, "approve_post", map[string]any{"post_id": approveID}), authHeaders(nil))
+	res := decodeTool(t, body)
+	if res.IsError {
+		t.Fatalf("approve_post error: %s", res.Content[0].Text)
+	}
+	var approved postView
+	if err := json.Unmarshal(res.StructuredContent, &approved); err != nil || approved.Status != string(domain.PostScheduled) {
+		t.Fatalf("approved = %+v err=%v", approved, err)
+	}
+
+	_, body = send(t, ts, http.MethodPost, toolCall(3, "reject_post", map[string]any{"post_id": rejectID, "note": "off brand"}), authHeaders(nil))
+	res = decodeTool(t, body)
+	if res.IsError {
+		t.Fatalf("reject_post error: %s", res.Content[0].Text)
+	}
+	var rejected postView
+	if err := json.Unmarshal(res.StructuredContent, &rejected); err != nil || rejected.Status != string(domain.PostRejected) {
+		t.Fatalf("rejected = %+v err=%v", rejected, err)
+	}
+
+	// Not pending any more: the service conflict is reported as a tool error.
+	_, body = send(t, ts, http.MethodPost, toolCall(4, "approve_post", map[string]any{"post_id": approveID}), authHeaders(nil))
+	if res := decodeTool(t, body); !res.IsError {
+		t.Fatal("second approve should be a tool error")
+	}
+	_, body = send(t, ts, http.MethodPost, toolCall(5, "approve_post", map[string]any{}), authHeaders(nil))
+	if res := decodeTool(t, body); !res.IsError {
+		t.Fatal("approve_post without post_id should be a tool error")
+	}
+}
+
+func TestMCPCreateDescribesHumanReview(t *testing.T) {
+	svc := newFakeService()
+	ts := newTestServer(t, svc, Options{})
+	tools := listToolNames(t, ts)
+	for _, name := range []string{"create_post", "schedule_post", "add_to_queue"} {
+		desc := tools[name]
+		if !strings.Contains(desc, "human review") || !strings.Contains(desc, "pending_review") {
+			t.Errorf("%s description must say posts wait for human review: %s", name, desc)
+		}
+	}
+
+	headers := authHeaders(nil)
+	calls := []struct {
+		name string
+		args map[string]any
+	}{
+		{"create_post", map[string]any{"text": "a", "channel_ids": []int64{1}}},
+		{"schedule_post", map[string]any{"text": "b", "channel_ids": []int64{1}, "scheduled_at": "2026-02-03T04:05:06Z"}},
+		{"schedule_post", map[string]any{"text": "c", "channel_ids": []int64{1}, "publish_now": true}},
+		{"add_to_queue", map[string]any{"text": "d", "channel_ids": []int64{1}}},
+	}
+	var draft postView
+	for i, c := range calls {
+		_, body := send(t, ts, http.MethodPost, toolCall(20+i, c.name, c.args), headers)
+		res := decodeTool(t, body)
+		if res.IsError {
+			t.Fatalf("%s: %s", c.name, res.Content[0].Text)
+		}
+		if i == 0 {
+			if err := json.Unmarshal(res.StructuredContent, &draft); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Promoting an existing draft goes through UpdatePost and must carry the source too.
+	_, body := send(t, ts, http.MethodPost, toolCall(30, "schedule_post", map[string]any{"post_id": draft.ID, "scheduled_at": "2026-02-03T04:05:06Z"}), headers)
+	if res := decodeTool(t, body); res.IsError {
+		t.Fatalf("schedule existing draft: %s", res.Content[0].Text)
+	}
+	_, body = send(t, ts, http.MethodPost, toolCall(31, "add_to_queue", map[string]any{"post_id": draft.ID}), headers)
+	if res := decodeTool(t, body); res.IsError {
+		t.Fatalf("queue existing draft: %s", res.Content[0].Text)
+	}
+
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if len(svc.createInputs) != len(calls) {
+		t.Fatalf("service saw %d creates, want %d", len(svc.createInputs), len(calls))
+	}
+	for i, in := range svc.createInputs {
+		if in.Source != core.SourceMCP {
+			t.Errorf("create %d source = %q, want mcp", i, in.Source)
+		}
+	}
+	if len(svc.updateInputs) != 2 {
+		t.Fatalf("service saw %d updates, want 2", len(svc.updateInputs))
+	}
+	for i, in := range svc.updateInputs {
+		if in.Source != core.SourceMCP {
+			t.Errorf("update %d source = %q, want mcp", i, in.Source)
+		}
+	}
+}
