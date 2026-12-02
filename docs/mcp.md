@@ -45,7 +45,7 @@ Use the HTTPS public URL that matches `LAZYPOST_BASE_URL`: the server validates 
 
 ## Tools
 
-The server implements JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`) and exposes exactly 13 tools. Their descriptions include X/Instagram/Facebook limits so agents can compose valid posts.
+The server implements JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `ping`) and exposes the tools below. Their descriptions include the X, Instagram, Facebook Page and Threads limits so agents can compose valid posts: Threads text is limited to **500 characters** (an emoji counts as its UTF-8 bytes, URLs are not shortened), a Threads carousel takes 2-20 JPEG/PNG images, and image posts need a public HTTPS media URL.
 
 | Tool | What it does |
 |---|---|
@@ -62,6 +62,28 @@ The server implements JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `p
 | `get_queue` | List a channel's weekly slots (weekday 0 = Sunday, `HH:MM` local time). |
 | `set_queue` | Replace all weekly slots of a channel; an empty list clears the queue. |
 | `list_labels` | List labels that can be attached to posts. |
+| `approve_post` | Approve a post in `pending_review`, keeping its requested mode and time. **Listed only when `mcp_can_approve` is true.** |
+| `reject_post` | Reject a post in `pending_review` and release its queue slot; optional `note`. **Listed only when `mcp_can_approve` is true.** |
+
+### Human review
+
+By default (setting `review_required_for` = `api`) posts created or scheduled through MCP **wait for human review**: `create_post` still saves a draft, but `schedule_post` and `add_to_queue` (and `update_post` when it puts a post on the schedule) return the post with status `pending_review`, and nothing is published until a person approves it on the web UI's **Review** page. The tool descriptions say so, and an agent should report `pending_review` to its user instead of retrying. A held post keeps the time or queue slot it asked for; if the review is rejected, the slot is released.
+
+`approve_post` and `reject_post` exist so a trusted agent can review other agents' work, but **they are not in `tools/list` unless the `mcp_can_approve` setting is `true`**, and calling them while it is off fails as an unknown tool. The default is `false`, so an agent cannot approve its own posts. Both settings live in the web UI under **Settings → Review** (they are stored in the database, not environment variables). With `review_required_for` set to `none`, MCP posts are scheduled as soon as they are created.
+
+### Threads arguments
+
+`create_post`, `schedule_post`, `add_to_queue` and `update_post` accept `per_channel_reply_control`, an object keyed by channel id as a string, like `per_channel_text`:
+
+```json
+{
+  "text": "New release is out",
+  "channel_ids": [3, 7],
+  "per_channel_reply_control": {"3": "accounts_you_follow"}
+}
+```
+
+Allowed values are `everyone`, `accounts_you_follow` and `mentioned_only`; a missing key uses Threads' default. It is only valid for Threads channels (other networks reject it with a validation error), and every key must also be in `channel_ids`. Supplying it on `update_post` requires `channel_ids`, because the target set is replaced as a whole. See [`docs/threads-app.md`](threads-app.md).
 
 Calls use JSON-RPC notifications and tool results; validation problems are reported as tool errors (`isError`) with a human-readable message. Always pass real channel ids from `list_channels`, and include an `idempotency_key` when an agent may retry a create call — retrying with the same key returns the existing post instead of creating a duplicate.
 

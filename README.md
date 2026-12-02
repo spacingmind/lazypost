@@ -5,9 +5,10 @@ Lightweight, self-hosted social media scheduler for AI agents and the people beh
 - **One Go binary, one SQLite file.** No Postgres, no Redis, no Node build.
 - **Web UI, REST API and MCP server** over the same core: anything you can do in the app, your agent can do too.
 - **Write once, adapt per channel**, attach images, publish now, schedule, or drop into a channel queue.
-- **Starts with X and Meta** (Facebook Pages, Instagram professional accounts). More networks later.
+- **Supports X, Meta (Facebook Pages, Instagram professional accounts) and Threads.** More networks later.
+- **Human review before anything goes live.** Posts that agents create through the REST API or MCP wait on a Review page until you approve them.
 
-> Status: v0.1. The web UI (channels, composer, posts, calendar, settings), REST API, MCP server, scheduler, X/Meta clients, webhooks and login are working. See [`docs/SPEC.md`](docs/SPEC.md) for scope and [`docs/plans/v0.1.md`](docs/plans/v0.1.md) for the rollout.
+> Status: v0.1.1. The web UI (channels, composer, posts, calendar, review queue, settings), REST API, MCP server, scheduler, X, Meta and Threads clients, webhooks and login are working. See [`docs/SPEC.md`](docs/SPEC.md) for scope (the v0.1.1 addendum covers Threads and the review gate), [`docs/plans/v0.1.md`](docs/plans/v0.1.md) and [`docs/plans/v0.1.1.md`](docs/plans/v0.1.1.md) for the rollout.
 
 ## Quick start (binary)
 
@@ -53,7 +54,7 @@ Requires Go 1.26+ and OpenSSL (only for generating the key).
    curl -fsS http://localhost:8080/healthz
    ```
 
-3. Open <http://localhost:8080>, log in as `admin`, then connect channels as described in [`docs/x-app.md`](docs/x-app.md) and [`docs/meta-app.md`](docs/meta-app.md).
+3. Open <http://localhost:8080>, log in as `admin`, then connect channels as described in [`docs/x-app.md`](docs/x-app.md), [`docs/meta-app.md`](docs/meta-app.md) and [`docs/threads-app.md`](docs/threads-app.md).
 
 Equivalent plain-Docker invocation:
 
@@ -90,9 +91,20 @@ Configuration is entirely through environment variables. Defaults suit local use
 | `LAZYPOST_MAX_ATTEMPTS` | `5` | Publish attempts per target before it is marked failed. | No |
 | `LAZYPOST_X_CLIENT_ID` | empty | X OAuth 2.0 client ID (see [`docs/x-app.md`](docs/x-app.md)). | To connect X |
 | `LAZYPOST_X_CLIENT_SECRET` | empty | X OAuth 2.0 client secret. Never commit it. | To connect X |
-| `LAZYPOST_META_APP_ID` | empty | Meta app ID (see [`docs/meta-app.md`](docs/meta-app.md)). | To connect Meta |
-| `LAZYPOST_META_APP_SECRET` | empty | Meta app secret. Never commit it. | To connect Meta |
+| `LAZYPOST_META_APP_ID` | empty | Meta app ID, also used for Threads (see [`docs/meta-app.md`](docs/meta-app.md) and [`docs/threads-app.md`](docs/threads-app.md)). | To connect Meta or Threads |
+| `LAZYPOST_META_APP_SECRET` | empty | Meta app secret, also used for Threads. Never commit it. | To connect Meta or Threads |
 | `LAZYPOST_META_GRAPH_VERSION` | `v23.0` | Graph API version used for Meta calls. | No |
+
+### Settings stored in the database
+
+Two settings are edited in the web UI under **Settings → Review**, not through environment variables:
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `review_required_for` | `none`, `api`, `all` | `api` | Which posts wait for human approval: `api` holds posts created through the REST API or MCP, `all` also holds posts you create in the web UI, `none` turns the gate off. Drafts are never held. |
+| `mcp_can_approve` | `true`, `false` | `false` | When `true`, the MCP tools `approve_post` and `reject_post` are offered to agents. Keep it `false` so an agent cannot approve its own posts. |
+
+Held posts (status `pending_review`) are listed on the **Review** page with a count badge in the navigation. **Approve** keeps the requested time or queue slot, **Edit then approve** opens the post in the composer first, and **Reject** takes an optional note. Webhooks announce `post.pending_review`, `post.approved` and `post.rejected`.
 
 ## CLI reference
 
@@ -114,8 +126,9 @@ The server and every administrative command live in the same binary:
 
 - [X (Twitter): create the developer app, scopes and callback URL](docs/x-app.md)
 - [Meta: create the app for Facebook Pages and Instagram, scopes and callback URL](docs/meta-app.md)
+- [Threads: enable the Threads use case on the Meta app, scopes, callback URL, 500-character limit and `reply_control`](docs/threads-app.md)
 
-Connect a channel from the web UI's Channels page. Access and refresh tokens are encrypted at rest with `LAZYPOST_MASTER_KEY`; a channel shows `needs_reauth` after X/Meta revokes its grant — reconnect it from the same page.
+Connect a channel from the web UI's Channels page. Access and refresh tokens are encrypted at rest with `LAZYPOST_MASTER_KEY`; a channel shows `needs_reauth` after X/Meta/Threads revokes its grant — reconnect it from the same page.
 
 ## REST API
 
@@ -139,7 +152,7 @@ curl -sS -X POST http://localhost:8080/api/v1/posts \
 
 ## MCP server
 
-The [Model Context Protocol](https://modelcontextprotocol.io/) endpoint is `${LAZYPOST_BASE_URL}/mcp` (Streamable HTTP) and uses the same bearer token as the REST API. Clients and the full list of 13 tools are documented in [`docs/mcp.md`](docs/mcp.md). Minimal example:
+The [Model Context Protocol](https://modelcontextprotocol.io/) endpoint is `${LAZYPOST_BASE_URL}/mcp` (Streamable HTTP) and uses the same bearer token as the REST API. Clients and the full tool list are documented in [`docs/mcp.md`](docs/mcp.md): 13 tools, plus `approve_post` and `reject_post` only when the `mcp_can_approve` setting is `true`. Posts an agent creates or schedules wait for your review by default. Minimal example:
 
 ```sh
 claude mcp add --transport http lazypost https://your-host/mcp \
@@ -148,7 +161,7 @@ claude mcp add --transport http lazypost https://your-host/mcp \
 
 ## Outbound webhooks
 
-lazypost can POST events (`post.created`, `post.scheduled`, `post.published`, `post.failed`, `post.deleted`) to your own receiver. Each delivery carries:
+lazypost can POST events (`post.created`, `post.scheduled`, `post.published`, `post.failed`, `post.deleted`, `post.pending_review`, `post.approved`, `post.rejected`) to your own receiver. Each delivery carries:
 
 - `X-Lazypost-Timestamp`: Unix seconds when the request was signed.
 - `X-Lazypost-Signature`: `sha256=<hex>`, where the hex is `HMAC-SHA256(secret, "<timestamp>.<body>")` — the raw request body, before JSON parsing.
@@ -209,8 +222,8 @@ See [`docs/webhooks.md`](docs/webhooks.md) for Python and Node.js verification v
 By default the server listens on `:8080` and the base URL is `http://localhost:8080`, which is fine only on the same machine. For remote access:
 
 - **Bind address.** For loopback-only use `LAZYPOST_LISTEN=127.0.0.1:8080` and map `127.0.0.1:8080:8080` in Compose (there is a commented example in `compose.yaml`). Otherwise bind `0.0.0.0` / keep `8080:8080` and put a TLS terminator in front.
-- **`LAZYPOST_BASE_URL` must be the exact URL browsers and OAuth providers use**, including scheme and port, with no trailing slash. Redirect URIs are derived from it: `${LAZYPOST_BASE_URL}/oauth/x/callback` and `${LAZYPOST_BASE_URL}/oauth/meta/callback`. A mismatch breaks logins and channel linking.
-- **HTTPS is required** for `Secure` session cookies (enabled automatically when the base URL starts with `https://`) and for Meta's redirect URIs. Never expose the plain HTTP port to the internet.
+- **`LAZYPOST_BASE_URL` must be the exact URL browsers and OAuth providers use**, including scheme and port, with no trailing slash. Redirect URIs are derived from it: `${LAZYPOST_BASE_URL}/oauth/x/callback`, `${LAZYPOST_BASE_URL}/oauth/meta/callback` and `${LAZYPOST_BASE_URL}/oauth/threads/callback`. A mismatch breaks logins and channel linking.
+- **HTTPS is required** for `Secure` session cookies (enabled automatically when the base URL starts with `https://`) and for Meta's (and Threads') redirect URIs. Never expose the plain HTTP port to the internet.
 - **Tailscale** (private network, no public exposure): `tailscale serve --bg 8080` makes it available at `https://<your-host>.<tailnet>.ts.net`; add `tailscale funnel --bg 8080` only if you intentionally want a public URL. Set `LAZYPOST_BASE_URL` to the resulting HTTPS URL. Check `tailscale serve --help` for the syntax of your Tailscale version.
 - **Caddy** (public HTTPS with automatic certificates):
 
@@ -233,7 +246,7 @@ Meta must fetch images from a public HTTPS URL. lazypost stores uploads as `Medi
 # e.g. https://media.example.com/2026/12/<sha256>.png
 ```
 
-**What the app does:** stores the image file and computes that URL. **What the operator must provide:** serve the contents of `LAZYPOST_MEDIA_DIR` at `LAZYPOST_PUBLIC_MEDIA_BASE_URL` over public HTTPS — for example a public R2/S3 bucket synced from `/data/media`, a static file server behind Caddy, or an authenticated tunnel with a public URL. Instagram publishing fails with a clear error when no public HTTPS URL is configured; Facebook Page posts work without it.
+**What the app does:** stores the image file and computes that URL. **What the operator must provide:** serve the contents of `LAZYPOST_MEDIA_DIR` at `LAZYPOST_PUBLIC_MEDIA_BASE_URL` over public HTTPS — for example a public R2/S3 bucket synced from `/data/media`, a static file server behind Caddy, or an authenticated tunnel with a public URL. Instagram publishing fails with a clear error when no public HTTPS URL is configured; Facebook Page posts work without it. Threads image posts need it as well, while Threads text posts do not.
 
 ## Backups
 
@@ -248,6 +261,7 @@ The resilient unit is the whole data directory plus the master key, stored separ
 - OAuth tokens and webhook secrets are encrypted at rest with AES-256-GCM keyed by `LAZYPOST_MASTER_KEY`; the server refuses to start without it.
 - The admin password is stored as an argon2id hash (OWASP profile: 19 MiB, t=2, p=1), never in plaintext; API tokens are hashed, shown only once at creation, and can be revoked.
 - Session cookies are `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS; unsafe web requests require a CSRF token; login is rate limited.
+- Approve and reject in the review queue are POST requests with a CSRF token; the MCP approval tools are off unless you enable them.
 - OAuth uses `state` (plus PKCE S256 for X); redirect URIs are derived only from `LAZYPOST_BASE_URL`.
 - Media-by-URL and webhook targets go through an SSRF guard: no loopback, private, link-local, CGNAT or metadata addresses, no redirects into those ranges, with size caps and timeouts.
 - Uploads are size-limited, MIME-sniffed and decoded before storage; responses carry security headers (CSP, frame-deny, nosniff).

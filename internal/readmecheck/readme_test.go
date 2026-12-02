@@ -220,3 +220,61 @@ func TestComposeRequiresMasterKey(t *testing.T) {
 		}
 	}
 }
+
+// TestREADMEListsThreads checks that the README and docs/threads-app.md
+// describe Threads: the network, its callback, its docs, and the review-gate
+// settings, with the facts that must not drift (scopes, limit, reply_control).
+func TestREADMEListsThreads(t *testing.T) {
+	root := moduleRoot(t)
+	readme := readFile(t, filepath.Join(root, "README.md"))
+
+	for _, want := range []string{
+		"X, Meta (Facebook Pages, Instagram professional accounts) and Threads",
+		"Status: v0.1.1",
+		"docs/threads-app.md",
+		"${LAZYPOST_BASE_URL}/oauth/threads/callback",
+		"${LAZYPOST_BASE_URL}/oauth/meta/callback",
+		"${LAZYPOST_BASE_URL}/oauth/x/callback",
+		"`review_required_for`",
+		"`mcp_can_approve`",
+		"`none`, `api`, `all`",
+		"`approve_post` and `reject_post`",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md is missing %q", want)
+		}
+	}
+	if strings.Contains(readme, "full list of 13 tools") {
+		t.Error("README.md still claims a fixed 13-tool list")
+	}
+	// The documented defaults are the real ones.
+	defaults := regexp.MustCompile("(?m)^\\| `(review_required_for|mcp_can_approve)` \\|[^|]*\\| `([a-z]+)` \\|")
+	got := map[string]string{}
+	for _, m := range defaults.FindAllStringSubmatch(readme, -1) {
+		got[m[1]] = m[2]
+	}
+	if got["review_required_for"] != "api" || got["mcp_can_approve"] != "false" {
+		t.Errorf("README settings defaults = %v, want review_required_for=api and mcp_can_approve=false", got)
+	}
+
+	threads := readFile(t, filepath.Join(root, "docs", "threads-app.md"))
+	for _, want := range []string{
+		"${LAZYPOST_BASE_URL}/oauth/threads/callback",
+		"threads_basic", "threads_content_publish",
+		"LAZYPOST_META_APP_ID", "LAZYPOST_META_APP_SECRET",
+		"60 days", "500 characters", "UTF-8 bytes", "no URL shortening",
+		"2 to 20", "JPEG or PNG", "public HTTPS URL", "250 API-published posts per rolling 24 hours",
+		"`everyone`", "`accounts_you_follow`", "`mentioned_only`", "per_channel_reply_control",
+		"Verify in the Meta dashboard", "Video",
+	} {
+		if !strings.Contains(threads, want) {
+			t.Errorf("docs/threads-app.md is missing %q", want)
+		}
+	}
+	// Only the two scopes lazypost uses.
+	for _, banned := range []string{"threads_manage_replies", "threads_read_replies", "threads_manage_insights"} {
+		if strings.Contains(threads, banned) {
+			t.Errorf("docs/threads-app.md must not ask for %s", banned)
+		}
+	}
+}
