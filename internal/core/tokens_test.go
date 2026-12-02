@@ -31,7 +31,7 @@ func TestTokenHashOnlyStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name, prefix, hash string
 		if err := rows.Scan(&name, &prefix, &hash); err != nil {

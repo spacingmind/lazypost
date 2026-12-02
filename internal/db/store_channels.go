@@ -49,7 +49,7 @@ func (s *Store) ListChannels(ctx context.Context) ([]domain.Channel, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []domain.Channel
 	for rows.Next() {
 		ch, err := scanChannel(rows)

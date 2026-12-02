@@ -28,7 +28,7 @@ func scanAPIToken(sc interface{ Scan(...any) error }) (domain.APIToken, error) {
 	return t, nil
 }
 
-const tokenCols = `id, workspace_id, name, token_prefix, last_used_at, created_at, revoked_at`
+const tokenCols = `id, workspace_id, name, token_prefix, last_used_at, created_at, revoked_at` //nolint:gosec // column list, not a credential
 
 // InsertAPIToken stores a new token by hash (crypto.HashToken of the
 // plaintext) with its display prefix (the first characters of the plaintext).
@@ -58,7 +58,7 @@ func (s *Store) ListTokens(ctx context.Context) ([]domain.APIToken, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []domain.APIToken
 	for rows.Next() {
 		t, err := scanAPIToken(rows)

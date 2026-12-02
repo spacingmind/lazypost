@@ -18,7 +18,7 @@ func (s *Store) ListQueueSlots(ctx context.Context, channelID int64) ([]domain.Q
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []domain.QueueSlot
 	for rows.Next() {
 		var sl domain.QueueSlot

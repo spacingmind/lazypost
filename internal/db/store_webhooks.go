@@ -56,7 +56,7 @@ func (s *Store) ListWebhooks(ctx context.Context) ([]domain.Webhook, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []domain.Webhook
 	for rows.Next() {
 		wh, err := scanWebhook(rows)

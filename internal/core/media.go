@@ -39,7 +39,7 @@ type Fetcher interface {
 // the type must be sniffed as an image (http.DetectContentType) and the bytes
 // must decode (image.DecodeConfig validates the header and yields the
 // dimensions). Files are content-addressed by SHA-256, deduped per workspace
-// and stored at MediaDir/<yyyy>/<mm>/<checksum>.<ext> with 0o750/0o640
+// and stored at MediaDir/<yyyy>/<mm>/<checksum>.<ext> with 0o750/0o600
 // permissions. The user-supplied filename never reaches the path, so path
 // traversal is impossible by construction.
 //
@@ -71,7 +71,7 @@ func (s *Engine) ImportMediaFromURL(ctx context.Context, rawURL string) (domain.
 	if err != nil {
 		return domain.Media{}, fmt.Errorf("fetch %s: %w", rawURL, err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	name := path.Base(u.Path)
 	return s.storeMedia(ctx, body, name, rawURL)
 }
@@ -154,7 +154,7 @@ func (s *Engine) storeMedia(ctx context.Context, r io.Reader, filename, sourceUR
 		if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 			return fmt.Errorf("create media dir: %w", err)
 		}
-		if err := os.WriteFile(abs, data, 0o640); err != nil {
+		if err := os.WriteFile(abs, data, 0o600); err != nil {
 			return fmt.Errorf("write media file: %w", err)
 		}
 		m := domain.Media{

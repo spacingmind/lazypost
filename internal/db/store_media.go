@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/spacingmind/lazypost/internal/domain"
 )
@@ -53,7 +54,7 @@ func (s *Store) MediaByChecksum(ctx context.Context, checksum string) (domain.Me
 	m, err := scanMedia(s.queryRow(ctx,
 		`SELECT `+mediaCols+` FROM media WHERE workspace_id = ? AND checksum = ?`, DefaultWorkspaceID, checksum))
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Media{}, false, nil
 		}
 		return domain.Media{}, false, err

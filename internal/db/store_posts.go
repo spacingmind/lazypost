@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -81,7 +82,7 @@ func (s *Store) PostByIdempotencyKey(ctx context.Context, key string) (domain.Po
 	p, err := scanPost(s.queryRow(ctx,
 		`SELECT `+postCols+` FROM posts WHERE workspace_id = ? AND idempotency_key = ?`, DefaultWorkspaceID, key))
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Post{}, false, nil
 		}
 		return domain.Post{}, false, err
@@ -223,7 +224,7 @@ func (s *Store) HasScheduledTargetAt(ctx context.Context, channelID int64, at ti
 	err := s.queryRow(ctx,
 		`SELECT 1 FROM post_targets WHERE channel_id = ? AND status = 'scheduled' AND next_attempt_at = ? LIMIT 1`,
 		channelID, unix(at)).Scan(&one)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
@@ -383,7 +384,7 @@ func (s *Store) ListPosts(ctx context.Context, f PostFilter) ([]domain.Post, str
 	if err != nil {
 		return nil, "", err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var posts []domain.Post
 	for rows.Next() {
 		p, err := scanPost(rows)
@@ -436,7 +437,7 @@ func (s *Store) attachChildren(ctx context.Context, posts []domain.Post) error {
 	for rows.Next() {
 		t, err := scanTarget(rows)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		byPost[t.PostID] = append(byPost[t.PostID], t)
@@ -460,7 +461,7 @@ func (s *Store) attachChildren(ctx context.Context, posts []domain.Post) error {
 		var created int64
 		if err := rows.Scan(&postID, &m.ID, &m.WorkspaceID, &m.Path, &m.OriginalName, &m.Mime,
 			&m.Size, &m.Width, &m.Height, &m.Checksum, &m.SourceURL, &created); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		m.CreatedAt = timeFromUnix(created)
@@ -482,7 +483,7 @@ func (s *Store) attachChildren(ctx context.Context, posts []domain.Post) error {
 		var postID int64
 		var l domain.Label
 		if err := rows.Scan(&postID, &l.ID, &l.WorkspaceID, &l.Name, &l.Color); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		labelByPost[postID] = append(labelByPost[postID], l)
@@ -543,7 +544,7 @@ func (s *Store) RecomputePostStatus(ctx context.Context, tx *sql.Tx, postID int6
 	for rows.Next() {
 		var st string
 		if err := rows.Scan(&st); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		counts[domain.TargetStatus(st)]++

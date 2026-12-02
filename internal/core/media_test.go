@@ -31,7 +31,7 @@ func TestUploadMediaStoresAndDedupes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o640 {
+	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("file mode: %v", info.Mode().Perm())
 	}
 
@@ -46,7 +46,7 @@ func TestUploadMediaStoresAndDedupes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	got := new(bytes.Buffer)
 	if _, err := got.ReadFrom(rc); err != nil {
 		t.Fatal(err)

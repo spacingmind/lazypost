@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/spacingmind/lazypost/internal/domain"
 )
@@ -21,7 +22,7 @@ func (s *Store) ListLabels(ctx context.Context) ([]domain.Label, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []domain.Label
 	for rows.Next() {
 		l, err := scanLabel(rows)
@@ -37,7 +38,7 @@ func (s *Store) ListLabels(ctx context.Context) ([]domain.Label, error) {
 func (s *Store) LabelByName(ctx context.Context, name string) (domain.Label, bool, error) {
 	l, err := scanLabel(s.queryRow(ctx, `SELECT id, workspace_id, name, color FROM labels WHERE workspace_id = ? AND name = ?`, DefaultWorkspaceID, name))
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Label{}, false, nil
 		}
 		return domain.Label{}, false, err
