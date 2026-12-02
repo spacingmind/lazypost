@@ -30,8 +30,6 @@ Usage:
   lazypost version                     print the version
 `
 
-var errNotImplemented = errors.New("not implemented yet")
-
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -63,7 +61,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "token":
 		return runToken(ctx, args[1:], getenv, stdout)
 	case "admin":
-		return fmt.Errorf("%s: %w", args[0], errNotImplemented)
+		return runAdmin(ctx, args[1:], getenv, os.Stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
