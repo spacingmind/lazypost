@@ -20,8 +20,8 @@ import (
 func (s *Server) registerComposer(mux *http.ServeMux) {
 	mux.HandleFunc("GET /compose", s.handleComposeGet)
 	mux.HandleFunc("POST /compose", s.handleComposePost)
-	mux.HandleFunc("POST /compose/preview", s.handleComposePreview)
-	mux.HandleFunc("POST /compose/media", s.handleComposeMediaUpload)
+	mux.HandleFunc("/compose/preview", postOnly(s.handleComposePreview))
+	mux.HandleFunc("/compose/media", postOnly(s.handleComposeMediaUpload))
 	mux.HandleFunc("GET /media/{id}/file", s.handleMediaFile)
 }
 
