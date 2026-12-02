@@ -21,7 +21,7 @@ func TestEffectiveText(t *testing.T) {
 }
 
 func TestValidationError(t *testing.T) {
-	var err error = fmt.Errorf("create: %w", NewValidationError("text", "too long"))
+	err := fmt.Errorf("create: %w", NewValidationError("text", "too long"))
 	var ve *ValidationError
 	if !errors.As(err, &ve) || ve.Fields["text"] != "too long" {
 		t.Fatalf("errors.As failed: %v", err)

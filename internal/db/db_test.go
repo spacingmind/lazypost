@@ -18,7 +18,7 @@ func TestMigrateFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 	n, err := Migrate(ctx, d)
 	if err != nil || n < 1 {
 		t.Fatalf("first Migrate = %d, %v", n, err)
@@ -43,7 +43,7 @@ func TestPragmas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 	var mode string
 	if err := d.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal_mode = %q %v", mode, err)
@@ -60,7 +60,7 @@ func TestSchemaConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	t.Cleanup(func() { _ = d.Close() })
 	if _, err := Migrate(ctx, d); err != nil {
 		t.Fatal(err)
 	}

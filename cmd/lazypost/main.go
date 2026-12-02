@@ -35,7 +35,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
@@ -43,22 +43,22 @@ func main() {
 // run is the testable entrypoint.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return errors.New("missing command")
 	}
 	switch args[0] {
 	case "version", "--version", "-v":
-		fmt.Fprintln(stdout, "lazypost", version)
+		_, _ = fmt.Fprintln(stdout, "lazypost", version)
 		return nil
 	case "help", "--help", "-h":
-		fmt.Fprint(stdout, usage)
+		_, _ = fmt.Fprint(stdout, usage)
 		return nil
 	case "migrate":
 		return runMigrate(ctx, getenv, stdout)
 	case "serve", "admin", "token":
 		return fmt.Errorf("%s: %w", args[0], errNotImplemented)
 	default:
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
 	}
 }
@@ -72,7 +72,7 @@ func runMigrate(ctx context.Context, getenv func(string) string, stdout io.Write
 	if err != nil {
 		return err
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	n, err := db.Migrate(ctx, d)
 	if err != nil {
 		return err
@@ -81,6 +81,6 @@ func runMigrate(ctx context.Context, getenv func(string) string, stdout io.Write
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "applied %d migration(s); schema version %d\n", n, v)
+	_, _ = fmt.Fprintf(stdout, "applied %d migration(s); schema version %d\n", n, v)
 	return nil
 }

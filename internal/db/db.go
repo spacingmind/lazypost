@@ -48,7 +48,7 @@ func Open(path string) (*sql.DB, error) {
 	} else {
 		d.SetMaxOpenConns(8)
 	}
-	if err := d.Ping(); err != nil {
+	if err := d.PingContext(context.Background()); err != nil {
 		_ = d.Close()
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

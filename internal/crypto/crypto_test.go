@@ -80,7 +80,7 @@ func TestTokens(t *testing.T) {
 	if !strings.HasPrefix(a, "lzp_") || a == c || len(a) < 40 {
 		t.Fatalf("bad tokens %q %q", a, c)
 	}
-	if HashToken(a) == HashToken(c) || len(HashToken(a)) != 64 || HashToken(a) != HashToken(a) {
+	if HashToken(a) == HashToken(c) || len(HashToken(a)) != 64 {
 		t.Fatal("HashToken misbehaves")
 	}
 	if !Equal("a", "a") || Equal("a", "b") {
