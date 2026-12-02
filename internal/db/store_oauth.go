@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
 
@@ -27,21 +28,26 @@ func (s *Store) InsertOAuthState(ctx context.Context, state, network string, ver
 	return err
 }
 
-// ConsumeOAuthState deletes and returns the state in one statement, but only
-// while it is still unexpired at now. A missing, expired or already-consumed
-// state maps to domain.ErrNotFound.
+// ConsumeOAuthState deletes the row in one statement and returns it only if
+// it was still valid at now. Expired rows are deleted too, so replaying or
+// using a stale link can never succeed. Missing, expired and already-consumed
+// states all map to domain.ErrNotFound.
 func (s *Store) ConsumeOAuthState(ctx context.Context, state string, now time.Time) (OAuthState, error) {
 	var (
 		st      OAuthState
 		blob    []byte
 		expires int64
+		live    bool
 	)
 	err := s.queryRow(ctx, `DELETE FROM oauth_states
-		WHERE state = ? AND expires_at > ?
-		RETURNING state, network, code_verifier_enc, expires_at`, state, unix(now)).
-		Scan(&st.State, &st.Network, &blob, &expires)
+		WHERE state = ?
+		RETURNING state, network, code_verifier_enc, expires_at, expires_at > ?`, state, unix(now)).
+		Scan(&st.State, &st.Network, &blob, &expires, &live)
 	if err != nil {
 		return OAuthState{}, notFound("consume oauth state", err)
+	}
+	if !live {
+		return OAuthState{}, notFound("consume oauth state", sql.ErrNoRows)
 	}
 	st.VerifierEnc = blob
 	st.ExpiresAt = timeFromUnix(expires)
