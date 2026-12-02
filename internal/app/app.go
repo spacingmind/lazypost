@@ -24,6 +24,7 @@ import (
 	"github.com/spacingmind/lazypost/internal/networks"
 	"github.com/spacingmind/lazypost/internal/networks/dryrun"
 	"github.com/spacingmind/lazypost/internal/networks/meta"
+	"github.com/spacingmind/lazypost/internal/networks/threads"
 	"github.com/spacingmind/lazypost/internal/networks/x"
 	"github.com/spacingmind/lazypost/internal/scheduler"
 	"github.com/spacingmind/lazypost/internal/ssrf"
@@ -188,11 +189,13 @@ func buildRegistry(cfg *config.Config, logger *slog.Logger) networks.Registry {
 	}
 	xc := x.New(x.Options{ClientID: cfg.XClientID, ClientSecret: cfg.XClientSecret})
 	mc := meta.New(meta.Options{AppID: cfg.MetaAppID, AppSecret: cfg.MetaAppSecret, GraphVersion: cfg.MetaGraphAPIVer})
+	tc := threads.New(threads.Options{AppID: cfg.MetaAppID, AppSecret: cfg.MetaAppSecret})
 	reg := networks.Registry{
 		Publishers: map[domain.Network]networks.Publisher{
 			domain.NetworkX:            xc,
 			domain.NetworkFacebookPage: meta.NewFacebookPublisher(mc),
 			domain.NetworkInstagram:    meta.NewInstagramPublisher(mc),
+			domain.NetworkThreads:      tc,
 		},
 		Connectors: map[domain.Network]networks.Connector{},
 	}
@@ -201,8 +204,10 @@ func buildRegistry(cfg *config.Config, logger *slog.Logger) networks.Registry {
 	}
 	if cfg.MetaAppID != "" {
 		// One Meta login yields Pages and Instagram accounts; the web layer
-		// registers it under facebook_page.
+		// registers it under facebook_page. Threads uses the same app creds
+		// with its own OAuth flow and redirect URI.
 		reg.Connectors[domain.NetworkFacebookPage] = mc
+		reg.Connectors[domain.NetworkThreads] = tc
 	}
 	return reg
 }
