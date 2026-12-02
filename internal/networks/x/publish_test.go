@@ -259,3 +259,29 @@ func TestXPublishReusesUploadedMediaFromState(t *testing.T) {
 		t.Errorf("url = %q, want i/web fallback", res.URL)
 	}
 }
+
+func TestXPublishMediaOnlyOmitsEmptyText(t *testing.T) {
+	dir := t.TempDir()
+	img := writeTestMedia(t, dir, "one.png", "image-bytes")
+	var raw map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/2/media/upload", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, `{"data":{"id":"m1"}}`)
+	})
+	mux.HandleFunc("/2/tweets", func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			t.Errorf("decode tweet: %v", err)
+		}
+		writeJSON(w, http.StatusCreated, `{"data":{"id":"t1"}}`)
+	})
+	srv := startFake(t, mux)
+	c := newTestClient(srv.URL, srv.URL)
+	if _, err := c.Publish(context.Background(), networks.PublishRequest{
+		Channel: testChannel("@me"), Tokens: testTokens(), Media: []networks.MediaItem{{LocalPath: img}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["text"]; ok {
+		t.Fatalf("empty text must be omitted, got %v", raw)
+	}
+}

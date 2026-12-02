@@ -171,7 +171,7 @@ func (c *Client) uploadMedia(ctx context.Context, access string, item networks.M
 }
 
 type tweetPayload struct {
-	Text  string      `json:"text"`
+	Text  string      `json:"text,omitempty"`
 	Media *tweetMedia `json:"media,omitempty"`
 }
 
