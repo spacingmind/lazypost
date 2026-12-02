@@ -76,11 +76,23 @@ type channelData struct {
 
 func (s *Server) registerChannels(mux *http.ServeMux) {
 	mux.HandleFunc("GET /channels", s.channelsPage)
-	mux.HandleFunc("POST /channels/demo", s.channelDemo)
 	mux.HandleFunc("GET /channels/{id}", s.channelDetail)
+	mux.HandleFunc("POST /channels/demo", s.channelDemo)
 	mux.HandleFunc("POST /channels/{id}/disconnect", s.channelDisconnect)
 	mux.HandleFunc("POST /channels/{id}/timezone", s.channelTimezone)
 	mux.HandleFunc("POST /channels/{id}/queue", s.channelQueue)
+	// Explicit GET handlers are needed because the catch-all GET "/" route
+	// would otherwise answer these paths with 404 instead of 405.
+	mux.HandleFunc("GET /channels/demo", postOnly)
+	mux.HandleFunc("GET /channels/{id}/disconnect", postOnly)
+	mux.HandleFunc("GET /channels/{id}/timezone", postOnly)
+	mux.HandleFunc("GET /channels/{id}/queue", postOnly)
+}
+
+// postOnly rejects a GET on a route that changes state.
+func postOnly(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodPost)
+	http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 }
 
 func (s *Server) channelsPage(w http.ResponseWriter, r *http.Request) {
