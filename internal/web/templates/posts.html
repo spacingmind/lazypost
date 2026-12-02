@@ -1,4 +1,122 @@
 {{define "content"}}
-<h1>Posts</h1>
-<p class="muted">This page is not built yet.</p>
+<div class="row spread page-head">
+  <h1>Posts</h1>
+  <div class="row">
+    <a href="/labels" class="btn">Labels</a>
+    <a href="/compose" class="btn primary">New post</a>
+  </div>
+</div>
+
+<form method="get" action="/posts" class="card filter-form">
+  <div class="filter-grid">
+    <div>
+      <label for="filter-status">Status</label>
+      <select id="filter-status" name="status">
+        <option value="">All statuses</option>
+        {{range .Data.Statuses}}
+          <option value="{{.}}"{{if eq . $.Data.Status}} selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div>
+      <label for="filter-channel">Channel</label>
+      <select id="filter-channel" name="channel">
+        <option value="">All channels</option>
+        {{range .Data.Channels}}
+          <option value="{{.ID}}"{{if eq .ID $.Data.ChannelID}} selected{{end}}>{{.DisplayName}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div>
+      <label for="filter-label">Label</label>
+      <select id="filter-label" name="label">
+        <option value="">All labels</option>
+        {{range .Data.Labels}}
+          <option value="{{.ID}}"{{if eq .ID $.Data.LabelID}} selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="filter-actions">
+      <button type="submit" class="btn primary">Filter</button>
+      {{if .Data.HasFilter}}<a href="/posts" class="btn">Clear</a>{{end}}
+    </div>
+  </div>
+</form>
+
+{{if not .Data.Posts}}
+  <div class="card empty-state">
+    <p class="muted">{{if .Data.HasFilter}}No posts match these filters.{{else}}No posts yet.{{end}}</p>
+    <a href="/compose" class="btn primary">Compose your first post</a>
+  </div>
+{{else}}
+  <div class="table-wrap">
+    <table class="posts-table">
+      <thead>
+        <tr>
+          <th>Post</th>
+          <th>Targets</th>
+          <th>Scheduled ({{.Data.Timezone}})</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Data.Posts}}
+          <tr>
+            <td class="post-excerpt-cell">
+              <a href="/posts/{{.ID}}" class="post-link">{{if .Excerpt}}{{.Excerpt}}{{else}}<span class="muted">(no text)</span>{{end}}</a>
+              {{if .Labels}}
+                <div class="row label-row">
+                  {{range .Labels}}<span class="badge muted">{{.Name}}</span>{{end}}
+                </div>
+              {{end}}
+            </td>
+            <td>
+              <div class="target-badges">
+                {{range .Targets}}
+                  <span class="target-chip">
+                    <span>{{.ChannelName}}</span>
+                    {{template "badge" .Status}}
+                  </span>
+                {{end}}
+              </div>
+            </td>
+            <td class="nowrap">{{fmtTime .ScheduledAt $.Data.Timezone}}</td>
+            <td>{{template "badge" .Status}}</td>
+            <td>
+              <div class="row action-row">
+                {{if .Editable}}<a href="/compose?edit={{.ID}}" class="btn btn-sm">Edit</a>{{end}}
+                {{if .CanCancel}}
+                  <form method="post" action="/posts/{{.ID}}/cancel" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                    <input type="hidden" name="return_to" value="{{$.Data.CurrentURL}}">
+                    <button type="submit" class="btn btn-sm">Cancel</button>
+                  </form>
+                {{end}}
+                {{if .HasFailed}}
+                  <form method="post" action="/posts/{{.ID}}/retry" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                    <input type="hidden" name="return_to" value="{{$.Data.CurrentURL}}">
+                    <button type="submit" class="btn btn-sm">Retry failed</button>
+                  </form>
+                {{end}}
+                <form method="post" action="/posts/{{.ID}}/delete" class="inline-form" data-confirm="Delete this post?">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+                  <input type="hidden" name="return_to" value="{{$.Data.CurrentURL}}">
+                  <button type="submit" class="btn btn-sm danger">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  {{if .Data.NextURL}}
+    <div class="pagination">
+      <a href="{{.Data.NextURL}}" class="btn">Older posts</a>
+    </div>
+  {{end}}
+{{end}}
 {{end}}

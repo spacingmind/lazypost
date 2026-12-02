@@ -1,0 +1,99 @@
+{{define "content"}}
+<div class="row spread page-head">
+  <div class="row">
+    <h1>Post #{{.Data.ID}}</h1>
+    {{template "badge" .Data.Status}}
+  </div>
+  <div class="row action-row">
+    <a href="/posts" class="btn">All posts</a>
+    {{if .Data.Editable}}<a href="/compose?edit={{.Data.ID}}" class="btn primary">Edit</a>{{end}}
+    {{if .Data.CanCancel}}
+      <form method="post" action="/posts/{{.Data.ID}}/cancel" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit" class="btn">Cancel</button>
+      </form>
+    {{end}}
+    {{if .Data.HasFailed}}
+      <form method="post" action="/posts/{{.Data.ID}}/retry" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit" class="btn">Retry failed</button>
+      </form>
+    {{end}}
+    <form method="post" action="/posts/{{.Data.ID}}/delete" class="inline-form" data-confirm="Delete this post?">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="btn danger">Delete</button>
+    </form>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Content</h2>
+  {{if .Data.BaseText}}
+    <div class="post-full-text">{{.Data.BaseText}}</div>
+  {{else}}
+    <p class="muted">(no base text)</p>
+  {{end}}
+
+  <dl class="meta-grid">
+    <div><dt>Scheduled ({{.Data.Timezone}})</dt><dd>{{fmtTime .Data.ScheduledAt .Data.Timezone}}</dd></div>
+    <div><dt>Created</dt><dd>{{fmtTime .Data.CreatedAt .Data.Timezone}}</dd></div>
+    <div><dt>Updated</dt><dd>{{fmtTime .Data.UpdatedAt .Data.Timezone}}</dd></div>
+  </dl>
+
+  {{if .Data.Labels}}
+    <div class="row label-row">
+      {{range .Data.Labels}}<span class="badge muted">{{.Name}}</span>{{end}}
+    </div>
+  {{end}}
+</section>
+
+{{if .Data.Media}}
+<section class="card">
+  <h2>Media</h2>
+  <div class="media-list">
+    {{range .Data.Media}}
+      <div class="media-item">
+        <img class="thumb" src="/media/{{.ID}}/file" alt="{{.OriginalName}}">
+        <div class="media-meta">
+          <div class="media-name">{{.OriginalName}}</div>
+          <div class="hint">{{.SizeLabel}} · {{.Width}}×{{.Height}}</div>
+        </div>
+      </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+<h2>Targets</h2>
+<div class="grid">
+  {{range .Data.Targets}}
+    <article class="card target-card">
+      <div class="row spread">
+        <div>
+          <strong>{{.ChannelName}}</strong>
+          {{if .ChannelHandle}}<span class="muted">{{.ChannelHandle}}</span>{{end}}
+        </div>
+        {{template "badge" .Status}}
+      </div>
+      {{if .NetworkLabel}}<p class="hint">{{.NetworkLabel}}</p>{{end}}
+      {{if .HasOverride}}
+        <div class="override-box">
+          <div class="hint">Channel override</div>
+          <div class="post-full-text">{{.TextOverride}}</div>
+        </div>
+      {{end}}
+      <dl class="meta-grid">
+        <div><dt>Attempts</dt><dd>{{.Attempts}}</dd></div>
+        {{if .PublishedAt}}<div><dt>Published</dt><dd>{{fmtTime .PublishedAt $.Data.Timezone}}</dd></div>{{end}}
+        {{if .NextAttemptAt}}<div><dt>Next attempt</dt><dd>{{fmtTime .NextAttemptAt $.Data.Timezone}}</dd></div>{{end}}
+      </dl>
+      {{if .ExternalURL}}
+        <p><a href="{{.ExternalURL}}" target="_blank" rel="noopener noreferrer">View on network</a></p>
+      {{end}}
+      {{if .LastError}}
+        <div class="flash error" role="alert">{{.LastError}}</div>
+      {{end}}
+    </article>
+  {{end}}
+</div>
+{{end}}

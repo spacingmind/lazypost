@@ -1,0 +1,18 @@
+{{define "compose_media_item"}}
+<div class="media-item">
+  <img class="thumb" src="/media/{{.ID}}/file" alt="{{.OriginalName}}">
+  <div class="media-meta">
+    <div class="media-name">{{.OriginalName}}</div>
+    <div class="hint">{{.SizeLabel}} · {{.Width}}×{{.Height}}</div>
+    {{if .Error}}<div class="field-error" role="alert">{{.Error}}</div>{{end}}
+  </div>
+  <input type="hidden" name="media_ids" value="{{.ID}}">
+  <button type="button" class="btn danger" data-remove=".media-item">Remove</button>
+</div>
+{{end}}
+{{define "compose_media_error"}}
+<div class="media-item media-error" role="alert">
+  <span class="field-error">{{.Message}}</span>
+  <button type="button" class="btn" data-remove=".media-item">Dismiss</button>
+</div>
+{{end}}

@@ -1,0 +1,54 @@
+{{define "content"}}
+<div class="row spread page-head">
+  <h1>Labels</h1>
+  <a href="/posts" class="btn">Back to posts</a>
+</div>
+
+<section class="card">
+  <h2>Create label</h2>
+  <form method="post" action="/labels" class="label-create-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div class="label-form-row">
+      <div>
+        <label for="new-label-name">Name</label>
+        <input id="new-label-name" type="text" name="name" value="{{.Data.CreateName}}" placeholder="e.g. Launch" required>
+      </div>
+      <div>
+        <label for="new-label-color">Color (optional)</label>
+        <input id="new-label-color" type="text" name="color" value="{{.Data.CreateColor}}" placeholder="#3b5bdb">
+      </div>
+      <div class="label-form-submit">
+        <button type="submit" class="btn primary">Add label</button>
+      </div>
+    </div>
+    {{if .Data.CreateError}}<p class="field-error" role="alert">{{.Data.CreateError}}</p>{{end}}
+  </form>
+</section>
+
+<section class="card">
+  <h2>Existing labels</h2>
+  {{if not .Data.Labels}}
+    <p class="muted">No labels yet. Create one above to organize your posts.</p>
+  {{else}}
+    <div class="labels-list">
+      {{range .Data.Labels}}
+        <div class="label-item">
+          <form method="post" action="/labels/{{.ID}}/update" class="label-edit-form">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <label class="sr-only" for="label-name-{{.ID}}">Label name</label>
+            <input id="label-name-{{.ID}}" type="text" name="name" value="{{.Name}}" required>
+            <label class="sr-only" for="label-color-{{.ID}}">Label color</label>
+            <input id="label-color-{{.ID}}" type="text" name="color" value="{{.Color}}" placeholder="#3b5bdb">
+            <button type="submit" class="btn btn-sm">Rename</button>
+          </form>
+          <form method="post" action="/labels/{{.ID}}/delete" class="inline-form" data-confirm="Delete label &quot;{{.Name}}&quot;?">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button type="submit" class="btn btn-sm danger">Delete</button>
+          </form>
+          {{if .Error}}<p class="field-error label-item-error" role="alert">{{.Error}}</p>{{end}}
+        </div>
+      {{end}}
+    </div>
+  {{end}}
+</section>
+{{end}}
