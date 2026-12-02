@@ -369,9 +369,8 @@ func TestRetryFailedTargets(t *testing.T) {
 			t.Fatalf("next_attempt_at: %+v", tg.NextAttemptAt)
 		}
 	}
-	// The aggregate stays as-is until the scheduler claims the targets
-	// (RecomputePostStatus keeps a scheduled remainder untouched by design).
-	if after.Status != domain.PostFailed {
+	// Outstanding work shows as scheduled right away, not as the stale failure.
+	if after.Status != domain.PostScheduled {
 		t.Fatalf("aggregate after retry: %s", after.Status)
 	}
 

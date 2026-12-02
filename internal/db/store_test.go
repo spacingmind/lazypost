@@ -104,6 +104,10 @@ func TestPostStatusRecompute(t *testing.T) {
 		{"failed + canceled -> canceled", []domain.TargetStatus{domain.TargetFailed, domain.TargetCanceled}, domain.PostPublishing, domain.PostCanceled},
 		{"published + failed + canceled -> partially_failed", []domain.TargetStatus{domain.TargetPublished, domain.TargetFailed, domain.TargetCanceled}, domain.PostPublishing, domain.PostPartiallyFailed},
 		{"failed + scheduled keeps scheduled as set", []domain.TargetStatus{domain.TargetFailed, domain.TargetScheduled}, domain.PostScheduled, domain.PostScheduled},
+		{"retry backoff: scheduled after publishing -> scheduled", []domain.TargetStatus{domain.TargetScheduled}, domain.PostPublishing, domain.PostScheduled},
+		{"retried failed target after partial failure -> scheduled", []domain.TargetStatus{domain.TargetPublished, domain.TargetScheduled}, domain.PostPartiallyFailed, domain.PostScheduled},
+		{"retried failed targets after failure -> scheduled", []domain.TargetStatus{domain.TargetScheduled, domain.TargetScheduled}, domain.PostFailed, domain.PostScheduled},
+		{"outstanding scheduled beats published+failed", []domain.TargetStatus{domain.TargetPublished, domain.TargetFailed, domain.TargetScheduled}, domain.PostPublishing, domain.PostScheduled},
 		{"single publishing target", []domain.TargetStatus{domain.TargetPublishing}, domain.PostQueued, domain.PostPublishing},
 	}
 	for _, tc := range cases {

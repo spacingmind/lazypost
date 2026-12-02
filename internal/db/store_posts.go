@@ -514,9 +514,10 @@ func (s *Store) attachChildren(ctx context.Context, posts []domain.Post) error {
 // Rules, first match wins (TestPostStatusRecompute walks the table):
 //  1. any target publishing            -> publishing
 //  2. every target published           -> published
-//  3. any published and any failed     -> partially_failed
-//  4. any target scheduled             -> unchanged (a scheduled/queued post
-//     stays as set while targets are still outstanding)
+//  3. any target scheduled             -> scheduled, except a post that is
+//     already queued or scheduled stays as set (outstanding work always
+//     shows as scheduled, also while a retry waits out its backoff)
+//  4. any published and any failed     -> partially_failed
 //  5. every target pending             -> draft
 //  6. every target canceled            -> canceled
 //  7. every target failed              -> failed
@@ -534,6 +535,10 @@ func (s *Store) RecomputePostStatus(ctx context.Context, tx *sql.Tx, postID int6
 		r = s.tx
 	default:
 		r = s.db
+	}
+	var current string
+	if err := r.QueryRowContext(ctx, `SELECT status FROM posts WHERE id = ?`, postID).Scan(&current); err != nil {
+		return err
 	}
 	rows, err := r.QueryContext(ctx, `SELECT status FROM post_targets WHERE post_id = ?`, postID)
 	if err != nil {
@@ -553,7 +558,7 @@ func (s *Store) RecomputePostStatus(ctx context.Context, tx *sql.Tx, postID int6
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	st, keep := derivePostStatus(counts, total)
+	st, keep := derivePostStatus(counts, total, domain.PostStatus(current))
 	if keep {
 		return nil
 	}
@@ -562,7 +567,7 @@ func (s *Store) RecomputePostStatus(ctx context.Context, tx *sql.Tx, postID int6
 	return err
 }
 
-func derivePostStatus(c map[domain.TargetStatus]int, total int) (domain.PostStatus, bool) {
+func derivePostStatus(c map[domain.TargetStatus]int, total int, current domain.PostStatus) (domain.PostStatus, bool) {
 	if total == 0 {
 		return "", true
 	}
@@ -572,11 +577,14 @@ func derivePostStatus(c map[domain.TargetStatus]int, total int) (domain.PostStat
 	if c[domain.TargetPublished] == total {
 		return domain.PostPublished, false
 	}
+	if c[domain.TargetScheduled] > 0 {
+		if current == domain.PostQueued || current == domain.PostScheduled {
+			return "", true
+		}
+		return domain.PostScheduled, false
+	}
 	if c[domain.TargetPublished] > 0 && c[domain.TargetFailed] > 0 {
 		return domain.PostPartiallyFailed, false
-	}
-	if c[domain.TargetScheduled] > 0 {
-		return "", true
 	}
 	if c[domain.TargetPending] == total {
 		return domain.PostDraft, false
