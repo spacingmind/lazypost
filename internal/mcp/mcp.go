@@ -11,10 +11,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spacingmind/lazypost/internal/core"
+	"github.com/spacingmind/lazypost/internal/domain"
 )
 
 // Options configures the MCP handler.
@@ -31,6 +33,9 @@ type Options struct {
 	Now func() time.Time
 	// MaxBodyBytes caps the request body. Defaults to 1 MiB.
 	MaxBodyBytes int64
+	// RateLimitPerMinute is the per-token limit on JSON-RPC messages (a batch
+	// counts once per message). 0 means 120; a negative value disables it.
+	RateLimitPerMinute int
 	// ServerName and ServerVersion are reported in initialize.
 	ServerName    string
 	ServerVersion string
@@ -49,6 +54,7 @@ type handler struct {
 	opts     Options
 	logger   *slog.Logger
 	sessions *sessionStore
+	limiter  *limiter
 }
 
 // New returns the MCP HTTP handler. It serves exactly the /mcp path and is
@@ -75,7 +81,15 @@ func New(svc core.Service, opts Options) http.Handler {
 		opts:     opts,
 		logger:   logger,
 		sessions: newSessionStore(defaultSessionMax, defaultSessionIdleTime, opts.Now),
+		limiter:  newLimiter(rateLimit(opts.RateLimitPerMinute)),
 	}
+}
+
+func rateLimit(v int) int {
+	if v == 0 {
+		return defaultRateLimitPerMinute
+	}
+	return v
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -87,15 +101,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden origin"})
 		return
 	}
-	if !h.authorized(r) {
+	tok, ok := h.authorize(r)
+	if !ok {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if !h.charge(w, tok.ID, 1) {
 		return
 	}
 
 	switch r.Method {
 	case http.MethodPost:
-		h.handlePost(w, r)
+		h.handlePost(w, r, tok.ID)
 	case http.MethodGet:
 		w.Header().Set("Allow", "POST, DELETE")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -107,15 +125,28 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *handler) authorized(r *http.Request) bool {
+func (h *handler) authorize(r *http.Request) (domain.APIToken, bool) {
 	token := bearerToken(r)
 	if token == "" {
-		return false
+		return domain.APIToken{}, false
 	}
-	if _, err := h.svc.AuthenticateToken(r.Context(), token); err != nil {
-		return false
+	tok, err := h.svc.AuthenticateToken(r.Context(), token)
+	if err != nil {
+		return domain.APIToken{}, false
 	}
-	return true
+	return tok, true
+}
+
+// charge takes n messages from the token's budget; when it is exhausted it
+// answers 429 with Retry-After and returns false.
+func (h *handler) charge(w http.ResponseWriter, tokenID int64, n int) bool {
+	ok, wait := h.limiter.allow(tokenID, n, h.opts.Now())
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+	return false
 }
 
 func bearerToken(r *http.Request) string {
@@ -167,7 +198,7 @@ func (h *handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *handler) handlePost(w http.ResponseWriter, r *http.Request) {
+func (h *handler) handlePost(w http.ResponseWriter, r *http.Request, tokenID int64) {
 	if sid := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")); sid != "" && !h.sessions.touch(sid) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
 		return
@@ -192,7 +223,7 @@ func (h *handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if raw[0] == '[' {
-		h.handleBatch(w, r, raw)
+		h.handleBatch(w, r, raw, tokenID)
 		return
 	}
 	resp, sessionID := h.processMessage(r.Context(), raw)
@@ -203,7 +234,7 @@ func (h *handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	h.writeRPC(w, resp, sessionID)
 }
 
-func (h *handler) handleBatch(w http.ResponseWriter, r *http.Request, raw []byte) {
+func (h *handler) handleBatch(w http.ResponseWriter, r *http.Request, raw []byte, tokenID int64) {
 	var batch []json.RawMessage
 	if err := json.Unmarshal(raw, &batch); err != nil {
 		h.writeRPC(w, errorResponse(nil, codeParseError, "parse error"), "")
@@ -211,6 +242,13 @@ func (h *handler) handleBatch(w http.ResponseWriter, r *http.Request, raw []byte
 	}
 	if len(batch) == 0 {
 		h.writeRPC(w, errorResponse(nil, codeInvalidRequest, "invalid request"), "")
+		return
+	}
+	if len(batch) > maxBatch {
+		h.writeRPC(w, errorResponse(nil, codeInvalidRequest, "batch too large (max "+strconv.Itoa(maxBatch)+" messages per request)"), "")
+		return
+	}
+	if !h.charge(w, tokenID, len(batch)-1) { // one message was charged on entry
 		return
 	}
 	responses := make([]*rpcResponse, 0, len(batch))

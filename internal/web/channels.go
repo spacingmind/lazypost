@@ -124,7 +124,7 @@ func (s *Server) channelDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.channelView(r.Context(), ch, ch.Timezone, newWeekdayRows())
+	data, err := s.channelViewStored(r.Context(), ch, ch.Timezone)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -202,7 +202,7 @@ func (s *Server) channelTimezone(w http.ResponseWriter, r *http.Request) {
 		invalid = err != nil
 	}
 	if invalid {
-		data, err := s.channelView(r.Context(), ch, tz, newWeekdayRows())
+		data, err := s.channelViewStored(r.Context(), ch, tz)
 		if err != nil {
 			s.serverError(w, r, err)
 			return
@@ -214,7 +214,7 @@ func (s *Server) channelTimezone(w http.ResponseWriter, r *http.Request) {
 	if err := s.Service.SetChannelTimezone(r.Context(), ch.ID, tz); err != nil {
 		var ve *domain.ValidationError
 		if errors.As(err, &ve) {
-			data, viewErr := s.channelView(r.Context(), ch, tz, newWeekdayRows())
+			data, viewErr := s.channelViewStored(r.Context(), ch, tz)
 			if viewErr != nil {
 				s.serverError(w, r, viewErr)
 				return
@@ -278,6 +278,20 @@ func (s *Server) channelQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.redirectFlash(w, r, fmt.Sprintf("/channels/%d", ch.ID), "ok", "Queue updated.")
+}
+
+// channelViewStored is channelView with the queue editor pre-filled from the
+// stored slots. Every render that is not a failed queue POST must use it: an
+// empty editor would wipe the whole queue the next time the user saves it.
+func (s *Server) channelViewStored(ctx context.Context, ch domain.Channel, tz string) (channelData, error) {
+	data, err := s.channelView(ctx, ch, tz, newWeekdayRows())
+	if err != nil {
+		return data, err
+	}
+	for i := range data.Days {
+		data.Days[i].Times = data.Days[i].Current
+	}
+	return data, nil
 }
 
 // channelView fills the read-only parts of the detail page. The caller owns

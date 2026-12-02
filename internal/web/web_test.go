@@ -105,6 +105,10 @@ func TestLayoutHasNavCSRFAndAssets(t *testing.T) {
 	if strings.Contains(body, "Dry run") {
 		t.Error("the dry-run banner must only show in dry-run mode")
 	}
+	// htmx must not try to inject an inline <style> (blocked by our CSP) or eval.
+	if !strings.Contains(body, `name="htmx-config"`) || !strings.Contains(body, `"includeIndicatorStyles":false`) || !strings.Contains(body, `"allowEval":false`) {
+		t.Error("layout must configure htmx for the strict CSP")
+	}
 	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("pages must not be cached, got %q", got)
 	}

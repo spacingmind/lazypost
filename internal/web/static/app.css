@@ -75,6 +75,10 @@ textarea { min-height: 8rem; resize: vertical; }
   th, td { padding: .4rem .5rem; }
 }
 
+/* htmx request indicators (htmx would inject this as an inline <style>, which our CSP forbids) */
+.htmx-indicator { opacity: 0; transition: opacity 150ms ease-in; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+
 /* channels & settings */
 .channel-card p { margin: .4rem 0; }
 .channel-card .row form { margin: 0; }

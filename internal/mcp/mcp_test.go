@@ -604,3 +604,47 @@ func TestMCPUnknownArgumentRejected(t *testing.T) {
 		t.Errorf("error text = %q, want it to name channel_ids", tool.Content[0].Text)
 	}
 }
+
+// TestMCPBatchSizeIsCapped: one request cannot smuggle an unbounded number of
+// tool calls past the per-request limits.
+func TestMCPBatchSizeIsCapped(t *testing.T) {
+	ts := newTestServer(t, newFakeService(), Options{RateLimitPerMinute: -1})
+	big := make([]any, 0, maxBatch+1)
+	for i := 0; i <= maxBatch; i++ {
+		big = append(big, rpcMessage(i+1, "ping", nil))
+	}
+	_, body := send(t, ts, http.MethodPost, big, authHeaders(nil))
+	env := decodeEnvelope(t, body)
+	if env.Error == nil || !strings.Contains(env.Error.Message, "batch too large") {
+		t.Fatalf("a %d-message batch must be rejected, got %s", len(big), body)
+	}
+	// Exactly the maximum is fine.
+	if resp, body := send(t, ts, http.MethodPost, big[:maxBatch], authHeaders(nil)); resp.StatusCode != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
+		t.Fatalf("a %d-message batch must be served: %d %s", maxBatch, resp.StatusCode, body)
+	}
+}
+
+// TestMCPRateLimit: requests are limited per token (a batch is charged per
+// message) and answered with 429 + Retry-After.
+func TestMCPRateLimit(t *testing.T) {
+	ts := newTestServer(t, newFakeService(), Options{RateLimitPerMinute: 5})
+	for i := 0; i < 5; i++ {
+		if resp, body := send(t, ts, http.MethodPost, rpcMessage(i+1, "ping", nil), authHeaders(nil)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d inside the budget: %d %s", i+1, resp.StatusCode, body)
+		}
+	}
+	resp, _ := send(t, ts, http.MethodPost, rpcMessage(99, "ping", nil), authHeaders(nil))
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("the 6th request must be limited: %d retry-after=%q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+
+	// A batch is charged per message: 3 messages exceed what is left.
+	ts2 := newTestServer(t, newFakeService(), Options{RateLimitPerMinute: 5})
+	for i := 0; i < 4; i++ { // 4 used, 1 left
+		send(t, ts2, http.MethodPost, rpcMessage(i+1, "ping", nil), authHeaders(nil))
+	}
+	batch := []any{rpcMessage(1, "ping", nil), rpcMessage(2, "ping", nil), rpcMessage(3, "ping", nil)}
+	if resp, _ := send(t, ts2, http.MethodPost, batch, authHeaders(nil)); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a 3-message batch with 1 token left must be limited, got %d", resp.StatusCode)
+	}
+}
