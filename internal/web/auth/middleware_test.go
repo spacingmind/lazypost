@@ -223,25 +223,42 @@ func TestSafeRedirectAndCookieFlags(t *testing.T) {
 	}
 }
 
-// countingBody yields n bytes and records how many the server consumed.
+// countingBody is a valid multipart body whose single file part is n bytes
+// long; it records how many bytes the server consumed.
 type countingBody struct {
-	n    int64
-	read int64
+	prefix []byte
+	suffix []byte
+	n      int64 // file bytes
+	pos    int64 // bytes served so far
+}
+
+func newCountingBody(n int64) *countingBody {
+	return &countingBody{
+		prefix: []byte("--xxxx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"),
+		suffix: []byte("\r\n--xxxx--\r\n"),
+		n:      n,
+	}
 }
 
 func (b *countingBody) Read(p []byte) (int, error) {
-	if b.read >= b.n {
+	total := int64(len(b.prefix)) + b.n + int64(len(b.suffix))
+	if b.pos >= total {
 		return 0, io.EOF
 	}
-	k := int64(len(p))
-	if rest := b.n - b.read; k > rest {
-		k = rest
+	k := 0
+	for k < len(p) && b.pos < total {
+		switch {
+		case b.pos < int64(len(b.prefix)):
+			p[k] = b.prefix[b.pos]
+		case b.pos < int64(len(b.prefix))+b.n:
+			p[k] = 'x'
+		default:
+			p[k] = b.suffix[b.pos-int64(len(b.prefix))-b.n]
+		}
+		k++
+		b.pos++
 	}
-	for i := int64(0); i < k; i++ {
-		p[i] = 'x'
-	}
-	b.read += k
-	return int(k), nil
+	return k, nil
 }
 
 // TestCSRFBoundsBodyWithoutHeader: a multipart POST without X-CSRF-Token must
@@ -253,7 +270,7 @@ func TestCSRFBoundsBodyWithoutHeader(t *testing.T) {
 	called := false
 	h := e.svc.RequireSession(e.svc.CSRF(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })))
 
-	body := &countingBody{n: 64 << 20}
+	body := newCountingBody(64 << 20)
 	req := httptest.NewRequest(http.MethodPost, "/compose/media", body)
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=xxxx")
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
@@ -266,8 +283,8 @@ func TestCSRFBoundsBodyWithoutHeader(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusForbidden && rec.Code != http.StatusBadRequest {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if body.read > 3<<20 {
-		t.Fatalf("the middleware consumed %d MiB of a 64 MiB body; it must stop at the limit", body.read>>20)
+	if body.pos > 3<<20 {
+		t.Fatalf("the middleware consumed %d MiB of a 64 MiB body; it must stop at the limit", body.pos>>20)
 	}
 }
 
