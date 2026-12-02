@@ -1,4 +1,87 @@
 {{define "content"}}
 <h1>Channels</h1>
-<p class="muted">This page is not built yet.</p>
+
+<section class="card">
+  <h2>Connect an account</h2>
+  <p class="muted">Authorize a network to publish to it from lazypost.</p>
+  <div class="row">
+    {{if .Data.ConnectX}}
+      <a class="btn primary" href="/oauth/x/start">Connect X</a>
+    {{else}}
+      <button class="btn primary" type="button" disabled>Connect X</button>
+    {{end}}
+    {{if .Data.ConnectMeta}}
+      <a class="btn primary" href="/oauth/meta/start">Connect Facebook Pages &amp; Instagram</a>
+    {{else}}
+      <button class="btn primary" type="button" disabled>Connect Facebook Pages &amp; Instagram</button>
+    {{end}}
+  </div>
+  {{if not .Data.ConnectX}}
+    <p class="hint">X is not configured. Set <code>LAZYPOST_X_CLIENT_ID</code> and <code>LAZYPOST_X_CLIENT_SECRET</code>, then restart. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/x-app.md">docs/x-app.md</a>.</p>
+  {{end}}
+  {{if not .Data.ConnectMeta}}
+    <p class="hint">Meta is not configured. Set <code>LAZYPOST_META_APP_ID</code> and <code>LAZYPOST_META_APP_SECRET</code>, then restart. See <a href="https://github.com/spacingmind/lazypost/blob/main/docs/meta-app.md">docs/meta-app.md</a>.</p>
+  {{end}}
+</section>
+
+{{if .DryRun}}
+<section class="card">
+  <h2>Add a demo channel</h2>
+  <p class="hint">Dry run is on: create a fake connected channel without a real account.</p>
+  <form method="post" action="/channels/demo" class="row">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div>
+      <label for="demo-network">Network</label>
+      <select id="demo-network" name="network">
+        <option value="x">X</option>
+        <option value="facebook_page">Facebook Page</option>
+        <option value="instagram">Instagram</option>
+      </select>
+    </div>
+    <div>
+      <label for="demo-name">Display name</label>
+      <input id="demo-name" type="text" name="name" required placeholder="Demo channel">
+    </div>
+    <button class="btn primary" type="submit">Add demo channel</button>
+  </form>
+</section>
+{{end}}
+
+<section>
+  <h2>Your channels</h2>
+  {{if .Data.Channels}}
+    <div class="grid">
+      {{range .Data.Channels}}
+      <article class="card channel-card">
+        <div class="row spread">
+          <div class="row">
+            {{if .AvatarURL}}
+              <img class="avatar" src="{{.AvatarURL}}" alt="">
+            {{else}}
+              <span class="avatar avatar-initials" aria-hidden="true">{{.Initials}}</span>
+            {{end}}
+            <div>
+              <strong>{{.Channel.DisplayName}}</strong>
+              <div class="muted">{{.Channel.Handle}}</div>
+            </div>
+          </div>
+          {{template "badge" (printf "%s" .Channel.Status)}}
+        </div>
+        <p class="muted">{{.NetworkLabel}} · {{.Channel.Timezone}}</p>
+        {{if .Channel.TokenExpiresAt}}<p class="hint">Token expires {{fmtTime .Channel.TokenExpiresAt .Channel.Timezone}}</p>{{end}}
+        <div class="row">
+          <a class="btn" href="/channels/{{.Channel.ID}}">View details</a>
+          {{if eq .Channel.Status "needs_reauth"}}<a class="btn" href="{{.ConnectURL}}">Reconnect</a>{{end}}
+          <form method="post" action="/channels/{{.Channel.ID}}/disconnect" data-confirm="Disconnect {{.Channel.DisplayName}}?">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <button class="btn danger" type="submit">Disconnect</button>
+          </form>
+        </div>
+      </article>
+      {{end}}
+    </div>
+  {{else}}
+    <p class="muted">No channels connected yet. Connect one above to start scheduling posts.</p>
+  {{end}}
+</section>
 {{end}}

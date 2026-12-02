@@ -1,0 +1,70 @@
+{{define "content"}}
+<p><a href="/channels">← All channels</a></p>
+<h1>{{.Data.Channel.DisplayName}}</h1>
+
+<section class="card">
+  <div class="row spread">
+    <div class="row">
+      {{if .Data.AvatarURL}}
+        <img class="avatar" src="{{.Data.AvatarURL}}" alt="">
+      {{else}}
+        <span class="avatar avatar-initials" aria-hidden="true">{{.Data.Initials}}</span>
+      {{end}}
+      <div>
+        <strong>{{.Data.NetworkLabel}}</strong>
+        <div class="muted">{{.Data.Channel.Handle}}</div>
+      </div>
+    </div>
+    {{template "badge" (printf "%s" .Data.Channel.Status)}}
+  </div>
+  <p class="muted">Timezone: {{.Data.Channel.Timezone}}</p>
+</section>
+
+<section class="card">
+  <h2>Timezone</h2>
+  <p class="hint">Queue times are interpreted in this timezone. A typed IANA name takes precedence over the preset.</p>
+  <form method="post" action="/channels/{{.Data.Channel.ID}}/timezone">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="timezone-preset">Preset</label>
+    <select id="timezone-preset" name="timezone_preset">
+      <option value="">Choose a preset…</option>
+      {{range .Data.Zones}}<option value="{{.}}"{{if eq . $.Data.Timezone}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <label for="timezone-custom">Or type an IANA timezone</label>
+    <input id="timezone-custom" type="text" name="timezone" value="{{.Data.Timezone}}" placeholder="Asia/Ho_Chi_Minh" autocomplete="off">
+    {{if .Data.TimezoneError}}<p class="form-error" role="alert">{{.Data.TimezoneError}}</p>{{end}}
+    <p><button class="btn primary" type="submit">Save timezone</button></p>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Queue slots</h2>
+  <p class="hint">Enter comma-separated 24-hour times, e.g. <code>09:00, 15:00</code>. Leave a day empty for no slots.</p>
+  <p><strong>Next free slot:</strong> {{.Data.NextFreeSlot}}</p>
+  {{if .Data.QueueError}}<p class="form-error" role="alert">{{.Data.QueueError}}</p>{{end}}
+  <form method="post" action="/channels/{{.Data.Channel.ID}}/queue">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div class="table-wrap">
+      <table class="queue-table">
+        <thead>
+          <tr><th scope="col">Day</th><th scope="col">Times (local)</th><th scope="col">Current slots</th></tr>
+        </thead>
+        <tbody>
+          {{range .Data.Days}}
+          <tr>
+            <th scope="row"><label for="slot_{{.Key}}">{{.Label}}</label></th>
+            <td><input id="slot_{{.Key}}" type="text" name="slot_{{.Key}}" value="{{.Times}}" placeholder="09:00, 15:00" autocomplete="off"></td>
+            <td>
+              {{if .Error}}<span class="form-error">{{.Error}}</span>
+              {{else if .Current}}<span class="muted">{{.Current}}</span>
+              {{else}}<span class="muted">—</span>{{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p><button class="btn primary" type="submit">Save queue</button></p>
+  </form>
+</section>
+{{end}}
