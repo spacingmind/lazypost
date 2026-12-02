@@ -254,3 +254,11 @@ func TestValidateForNetworkFieldPaths(t *testing.T) {
 	}
 	_ = fmt.Sprint(f)
 }
+
+func TestThreadsTextLengthCountsZeroWidthJoiner(t *testing.T) {
+	// man + ZWJ + woman + ZWJ + girl: three 4-byte emoji and two 3-byte joiners.
+	family := "\U0001F468\u200D\U0001F469\u200D\U0001F467"
+	if got := ThreadsTextLength(family); got != 3*4+2*3 {
+		t.Fatalf("ThreadsTextLength(family) = %d, want %d", got, 3*4+2*3)
+	}
+}

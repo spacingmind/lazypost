@@ -71,6 +71,8 @@ By default (setting `review_required_for` = `api`) posts created or scheduled th
 
 `approve_post` and `reject_post` exist so a trusted agent can review other agents' work, but **they are not in `tools/list` unless the `mcp_can_approve` setting is `true`**, and calling them while it is off fails as an unknown tool. The default is `false`, so an agent cannot approve its own posts. Both settings live in the web UI under **Settings → Review** (they are stored in the database, not environment variables). With `review_required_for` set to `none`, MCP posts are scheduled as soon as they are created.
 
+Two more rules of the gate. First, **editing the text, channels or media of a post that is already scheduled or queued (including one you approved) through the REST API or MCP sends it back to `pending_review`**, keeping its time or queue slot, so an agent cannot swap in unreviewed content after approval. Second, a limit to know about: `mcp_can_approve` only controls which tools MCP offers. The REST routes `POST /api/v1/posts/{id}/approve` and `/reject` accept any valid API token, and MCP and REST share the same tokens, so an agent that also knows its token can call them over HTTP. If agents hold your tokens, treat them as able to approve; keep tokens meant for agents separate from any you use for human approval and revoke them in Settings if in doubt (per-token scopes are planned).
+
 ### Threads arguments
 
 `create_post`, `schedule_post`, `add_to_queue` and `update_post` accept `per_channel_reply_control`, an object keyed by channel id as a string, like `per_channel_text`:

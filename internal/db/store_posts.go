@@ -272,10 +272,16 @@ func (s *Store) RetryFailedTargets(ctx context.Context, postID int64, at time.Ti
 // HasScheduledTargetAt reports whether the channel already has a target due
 // exactly at slot instant at (queue slot occupancy).
 func (s *Store) HasScheduledTargetAt(ctx context.Context, channelID int64, at time.Time) (bool, error) {
+	return s.HasScheduledTargetAtExcept(ctx, channelID, at, 0)
+}
+
+// HasScheduledTargetAtExcept is HasScheduledTargetAt ignoring the targets of
+// excludePostID (0 = none), so a post that is being edited keeps its own slot.
+func (s *Store) HasScheduledTargetAtExcept(ctx context.Context, channelID int64, at time.Time, excludePostID int64) (bool, error) {
 	var one int
 	err := s.queryRow(ctx,
-		`SELECT 1 FROM post_targets WHERE channel_id = ? AND status = 'scheduled' AND next_attempt_at = ? LIMIT 1`,
-		channelID, unix(at)).Scan(&one)
+		`SELECT 1 FROM post_targets WHERE channel_id = ? AND status = 'scheduled' AND next_attempt_at = ? AND post_id <> ? LIMIT 1`,
+		channelID, unix(at), excludePostID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

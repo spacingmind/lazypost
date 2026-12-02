@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/spacingmind/lazypost/internal/core"
@@ -102,7 +103,9 @@ type Scheduler struct {
 	// the second one fail with invalid_grant.
 	refreshLocks sync.Map // channel id -> *sync.Mutex
 
-	lastPrune time.Time
+	lastPrune       time.Time
+	lastRefreshScan time.Time
+	refreshScanning atomic.Bool
 }
 
 // New builds a scheduler. sink may be nil.
@@ -177,6 +180,15 @@ func (s *Scheduler) dispatch(ctx context.Context) (int, error) {
 		if _, err := s.store.PruneAuditEvents(dbctx, now.AddDate(0, 0, -90)); err != nil {
 			s.opts.Logger.Warn("audit prune failed", "error", err)
 		}
+	}
+
+	if now.Sub(s.lastRefreshScan) > refreshScanEvery && s.refreshScanning.CompareAndSwap(false, true) {
+		s.lastRefreshScan = now
+		s.wg.Add(1)
+		go func() {
+			defer func() { s.refreshScanning.Store(false); s.wg.Done() }()
+			s.refreshExpiring(dbctx, now)
+		}()
 	}
 
 	free := cap(s.sem) - len(s.sem)
@@ -325,6 +337,52 @@ func (s *Scheduler) refreshIfNeeded(ctx context.Context, pub networks.Publisher,
 		return t, false, nerr
 	}
 	return nt, true, nil
+}
+
+// refreshScanEvery is how often the scheduler looks for long-lived tokens
+// that are close to expiry.
+const refreshScanEvery = time.Hour
+
+// refreshExpiring refreshes the tokens of connected channels whose network
+// asks for proactive refresh (Threads) and that expire within its window. A
+// refused refresh marks the channel needs_reauth; a transient failure is just
+// retried at the next scan.
+func (s *Scheduler) refreshExpiring(ctx context.Context, now time.Time) {
+	channels, err := s.store.ListChannels(ctx)
+	if err != nil {
+		s.opts.Logger.Warn("token refresh scan: cannot list channels", "error", err)
+		return
+	}
+	for _, ch := range channels {
+		if ch.Status != domain.ChannelConnected {
+			continue
+		}
+		pub, err := s.reg.Publisher(ch.Network)
+		if err != nil {
+			continue
+		}
+		pr, ok := pub.(networks.ProactiveRefresher)
+		if !ok {
+			continue
+		}
+		tokens, nerr := s.loadTokens(ctx, ch)
+		if nerr != nil || tokens.Access == "" || tokens.ExpiresAt == nil || now.Add(pr.RefreshWindow()).Before(*tokens.ExpiresAt) {
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, s.opts.PublishTime)
+		_, nerr = s.refresh(rctx, pr, ch, tokens)
+		cancel()
+		if nerr == nil {
+			continue
+		}
+		s.opts.Logger.Warn("background token refresh failed", "channel_id", ch.ID, "network", string(ch.Network), "kind", nerr.Kind.String())
+		if nerr.Kind == networks.KindAuthRevoked {
+			if err := s.store.SetChannelStatus(ctx, ch.ID, domain.ChannelNeedsReauth); err != nil {
+				s.opts.Logger.Error("cannot mark channel needs_reauth", "channel_id", ch.ID, "error", err)
+			}
+			s.audit(ctx, "token.refresh_failed", ch.ID, string(ch.Network))
+		}
+	}
 }
 
 func (s *Scheduler) refresh(ctx context.Context, rf networks.TokenRefresher, ch domain.Channel, old networks.Tokens) (networks.Tokens, *networks.Error) {

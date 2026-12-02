@@ -107,6 +107,14 @@ func (c *Client) exchangeLongLived(ctx context.Context, short string) (string, i
 	return tr.AccessToken, tr.ExpiresIn, nil
 }
 
+// refreshWindow is how long before expiry a long-lived token is refreshed
+// in the background. Threads only refreshes tokens older than 24 hours and
+// not yet expired, so a window of days leaves many retries.
+const refreshWindow = 7 * 24 * time.Hour
+
+// RefreshWindow implements networks.ProactiveRefresher.
+func (c *Client) RefreshWindow() time.Duration { return refreshWindow }
+
 // RefreshTokens exchanges the long-lived token for a new one. Threads returns
 // only an access token, so both Access and Refresh are set to the new value.
 func (c *Client) RefreshTokens(ctx context.Context, t networks.Tokens) (networks.Tokens, error) {

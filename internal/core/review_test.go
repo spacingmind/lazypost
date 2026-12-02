@@ -307,3 +307,84 @@ func TestCancelPendingReviewPost(t *testing.T) {
 		t.Fatalf("approve of a canceled post: %v", err)
 	}
 }
+
+func TestEditingApprovedPostGoesBackToReview(t *testing.T) {
+	e, ctx, ch, _ := reviewEngine(t)
+	at := fixedNow.Add(2 * time.Hour)
+	created := reviewCreate(t, e, ctx, ch, SourceAPI, string(ModeSchedule), &at)
+	if _, err := e.ApprovePost(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	text := "sneaky new text nobody reviewed"
+	edited, err := e.UpdatePost(ctx, created.ID, UpdatePostInput{Text: &text, Source: SourceAPI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Status != domain.PostPendingReview {
+		t.Fatalf("a content edit from the API of an approved post must return to review, got %s", edited.Status)
+	}
+	if edited.ScheduledAt == nil || !edited.ScheduledAt.Equal(at) {
+		t.Fatalf("the requested time changed: %v", edited.ScheduledAt)
+	}
+
+	// The same approval path releases it again with the original timing.
+	approved, err := e.ApprovePost(ctx, created.ID)
+	if err != nil || approved.Status != domain.PostScheduled || approved.BaseText != text {
+		t.Fatalf("approve after edit: %+v %v", approved, err)
+	}
+
+	// A human edit in the web UI is not gated under the default setting.
+	web := "edited by the admin"
+	got, err := e.UpdatePost(ctx, created.ID, UpdatePostInput{Text: &web, Source: SourceWeb})
+	if err != nil || got.Status != domain.PostScheduled {
+		t.Fatalf("web edit: %s %v", got.Status, err)
+	}
+	// Label-only edits never change what is published.
+	if got, err = e.UpdatePost(ctx, created.ID, UpdatePostInput{LabelIDs: &[]int64{}, Source: SourceAPI}); err != nil || got.Status != domain.PostScheduled {
+		t.Fatalf("label edit: %s %v", got.Status, err)
+	}
+}
+
+func TestEditingApprovedQueuePostKeepsItsSlot(t *testing.T) {
+	e, ctx, ch, _ := reviewEngine(t)
+	created := reviewCreate(t, e, ctx, ch, SourceAPI, string(ModeQueue), nil)
+	slot := *created.Targets[0].NextAttemptAt
+	if _, err := e.ApprovePost(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	text := "queue edit"
+	edited, err := e.UpdatePost(ctx, created.ID, UpdatePostInput{
+		Text: &text, Targets: &[]TargetInput{{ChannelID: ch.ID}}, Source: SourceAPI,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Status != domain.PostPendingReview || !edited.Targets[0].NextAttemptAt.Equal(slot) {
+		t.Fatalf("after the edit: status=%s slot=%v want %v", edited.Status, edited.Targets[0].NextAttemptAt, slot)
+	}
+	approved, err := e.ApprovePost(ctx, created.ID)
+	if err != nil || approved.Status != domain.PostQueued || !approved.Targets[0].NextAttemptAt.Equal(slot) {
+		t.Fatalf("approve: %+v %v", approved, err)
+	}
+}
+
+func TestEditingHeldQueuePostKeepsItsSlot(t *testing.T) {
+	e, ctx, ch, _ := reviewEngine(t)
+	held := reviewCreate(t, e, ctx, ch, SourceAPI, string(ModeQueue), nil)
+	slot := *held.Targets[0].NextAttemptAt
+
+	// The composer always sends the whole target set: "Save and approve" must
+	// not bump the post to the next free slot.
+	text := "edited while held"
+	edited, err := e.UpdatePost(ctx, held.ID, UpdatePostInput{
+		Text: &text, Targets: &[]TargetInput{{ChannelID: ch.ID}}, Source: SourceWeb,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Status != domain.PostPendingReview || !edited.Targets[0].NextAttemptAt.Equal(slot) {
+		t.Fatalf("held edit: status=%s slot=%v want %v", edited.Status, edited.Targets[0].NextAttemptAt, slot)
+	}
+}
