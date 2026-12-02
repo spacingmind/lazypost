@@ -7,7 +7,7 @@ Lightweight, self-hosted social media scheduler for AI agents and the people beh
 - **Write once, adapt per channel**, attach images, publish now, schedule, or drop into a channel queue.
 - **Starts with X and Meta** (Facebook Pages, Instagram professional accounts). More networks later.
 
-> Status: early development (v0.1). The core, REST API, MCP server, scheduler, X/Meta clients and webhooks are in place; the web UI and server wiring are still landing. See [`docs/SPEC.md`](docs/SPEC.md) for scope and [`docs/plans/v0.1.md`](docs/plans/v0.1.md) for the rollout.
+> Status: v0.1 in development. Server, scheduler, REST API, MCP, X/Meta clients, webhooks and login are working; the channel/composer/calendar pages are being finished. See [`docs/SPEC.md`](docs/SPEC.md) for scope and [`docs/plans/v0.1.md`](docs/plans/v0.1.md) for the rollout.
 
 ## Quick start (binary)
 
@@ -246,7 +246,7 @@ The resilient unit is the whole data directory plus the master key, stored separ
 ## Security model
 
 - OAuth tokens and webhook secrets are encrypted at rest with AES-256-GCM keyed by `LAZYPOST_MASTER_KEY`; the server refuses to start without it.
-- The admin password is stored as a salted hash, never in plaintext; API tokens are hashed, shown only once at creation, and can be revoked.
+- The admin password is stored as an argon2id hash (64 MiB, t=3), never in plaintext; API tokens are hashed, shown only once at creation, and can be revoked.
 - Session cookies are `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS; unsafe web requests require a CSRF token; login is rate limited.
 - OAuth uses `state` (plus PKCE S256 for X); redirect URIs are derived only from `LAZYPOST_BASE_URL`.
 - Media-by-URL and webhook targets go through an SSRF guard: no loopback, private, link-local, CGNAT or metadata addresses, no redirects into those ranges, with size caps and timeouts.
