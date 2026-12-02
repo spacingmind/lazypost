@@ -142,8 +142,9 @@
 
   {{if .Data.EditPending}}
   <div class="composer-actions">
-    <p class="hint">This post is waiting for review. Save your changes, then approve it from the <a href="/review">Review</a> page; it keeps the time or queue slot that was requested.</p>
-    <button type="submit" name="action" value="save" class="btn primary">Save changes</button>
+    <p class="hint">This post is waiting for review. Approving keeps the time or queue slot that was requested.</p>
+    <button type="submit" name="action" value="save_approve" class="btn primary">Save and approve</button>
+    <button type="submit" name="action" value="save" class="btn">Save changes (keep in review)</button>
   </div>
   {{else}}
   <div class="composer-actions">

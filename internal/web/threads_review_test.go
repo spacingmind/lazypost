@@ -300,6 +300,38 @@ func TestReviewEditThenApprove(t *testing.T) {
 	}
 }
 
+func TestReviewSaveAndApprove(t *testing.T) {
+	env := newPostsEnv(t, nil, nil)
+	ch := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)
+	held := env.heldPost(t, ch, "draft by an agent")
+	id := strconv.FormatInt(held.ID, 10)
+
+	_, body := get(t, env.srv, "/compose?edit="+id)
+	if !strings.Contains(body, `value="save_approve"`) {
+		t.Fatalf("editor has no save-and-approve action:\n%s", body)
+	}
+	resp, out := postsPostForm(t, env.srv, "/compose", url.Values{
+		"action": {"save_approve"}, "edit_id": {id}, "text": {"fixed and approved"}, "channel_ids": {strconv.FormatInt(ch.ID, 10)},
+	})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/review" {
+		t.Fatalf("save_approve: %d %s %s", resp.StatusCode, resp.Header.Get("Location"), out)
+	}
+	got := env.post(t, held.ID)
+	if got.Status != domain.PostScheduled || got.BaseText != "fixed and approved" {
+		t.Fatalf("after save_approve: status=%s text=%q", got.Status, got.BaseText)
+	}
+	if got.ScheduledAt == nil || held.ScheduledAt == nil || !got.ScheduledAt.Equal(*held.ScheduledAt) {
+		t.Fatalf("timing changed: %v -> %v", held.ScheduledAt, got.ScheduledAt)
+	}
+	// A second submit on a post that is no longer held is a conflict, not a re-approval.
+	resp, _ = postsPostForm(t, env.srv, "/compose", url.Values{
+		"action": {"save_approve"}, "edit_id": {id}, "text": {"again"}, "channel_ids": {strconv.FormatInt(ch.ID, 10)},
+	})
+	if resp.StatusCode == http.StatusSeeOther && resp.Header.Get("Location") == "/review" && env.post(t, held.ID).BaseText == "again" {
+		t.Fatalf("second save_approve re-approved a post that was no longer held: %d", resp.StatusCode)
+	}
+}
+
 func TestReviewRejectNote(t *testing.T) {
 	env := newPostsEnv(t, nil, nil)
 	ch := env.seedChannel(t, domain.NetworkX, "Acme X", "acme-x", domain.ChannelConnected)

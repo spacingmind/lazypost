@@ -308,8 +308,10 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 
 	var mode core.PostMode
 	keepMode := false // save edits without changing the mode (post waiting for review)
+	approveAfter := false
 	switch action {
-	case "save":
+	case "save", "save_approve":
+		approveAfter = action == "save_approve"
 		if editID <= 0 {
 			s.renderComposeValidationError(w, r, editID, baseText, selectedCh, overrides, replyControls, selectedLabels, mediaIDs, scheduledLocal, tz, targetChannelIDs,
 				domain.NewValidationError("mode", "choose an action: publish now, schedule, add to queue, or save draft"))
@@ -392,6 +394,16 @@ func (s *Server) handleComposePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if approveAfter {
+		// Edit then approve: the edit is saved first; approval keeps the
+		// requested mode and timing.
+		if _, err := s.Service.ApprovePost(r.Context(), post.ID); err != nil {
+			s.reviewError(w, r, err)
+			return
+		}
+		s.redirectFlash(w, r, "/review", "ok", "Post "+strconv.FormatInt(post.ID, 10)+" saved and approved.")
+		return
+	}
 	s.redirectFlash(w, r, fmt.Sprintf("/posts/%d", post.ID), "ok", flashForAction(mode, editID > 0))
 }
 
