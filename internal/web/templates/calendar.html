@@ -1,4 +1,66 @@
 {{define "content"}}
-<h1>Calendar</h1>
-<p class="muted">This page is not built yet.</p>
+<div class="row spread page-head">
+  <div>
+    <h1>{{.Data.MonthLabel}}</h1>
+    <p class="hint">Times are in {{.Data.Timezone}}.</p>
+  </div>
+  <div class="row">
+    <a href="/calendar?month={{.Data.PrevMonth}}" class="btn" aria-label="Previous month">&larr; Prev</a>
+    <a href="/calendar?month={{.Data.TodayMonth}}" class="btn">Today</a>
+    <a href="/calendar?month={{.Data.NextMonth}}" class="btn" aria-label="Next month">Next &rarr;</a>
+    <a href="/compose" class="btn primary">New post</a>
+  </div>
+</div>
+
+<div class="calendar-grid" role="grid" aria-label="{{.Data.MonthLabel}}">
+  <div class="cal-head" role="row">
+    <div role="columnheader">Mon</div>
+    <div role="columnheader">Tue</div>
+    <div role="columnheader">Wed</div>
+    <div role="columnheader">Thu</div>
+    <div role="columnheader">Fri</div>
+    <div role="columnheader">Sat</div>
+    <div role="columnheader">Sun</div>
+  </div>
+  {{range .Data.Weeks}}
+    <div class="cal-week" role="row">
+      {{range .Days}}
+        <div class="cal-cell{{if not .InMonth}} is-outside{{end}}{{if .IsToday}} is-today{{end}}" role="gridcell" data-date="{{.DateISO}}">
+          <div class="cal-day-num">{{.Day}}</div>
+          <div class="cal-chips">
+            {{range .Posts}}
+              <a href="/posts/{{.PostID}}" class="cal-chip {{.StatusClass}}" title="{{.Time}} · {{.Status}}">
+                <span class="cal-chip-time">{{.Time}}</span>
+                <span class="cal-chip-text">{{.Label}}</span>
+              </a>
+            {{end}}
+          </div>
+        </div>
+      {{end}}
+    </div>
+  {{end}}
+</div>
+
+<div class="calendar-list" aria-label="Scheduled posts list">
+  {{if not .Data.ListDays}}
+    <div class="card empty-state">
+      <p class="muted">No scheduled posts in this month.</p>
+      <a href="/compose" class="btn primary">Schedule a post</a>
+    </div>
+  {{else}}
+    {{range .Data.ListDays}}
+      <section class="card cal-list-day{{if not .InMonth}} is-outside{{end}}{{if .IsToday}} is-today{{end}}">
+        <h2>{{.DateLabel}}</h2>
+        <div class="cal-chips">
+          {{range .Posts}}
+            <a href="/posts/{{.PostID}}" class="cal-chip {{.StatusClass}}">
+              <span class="cal-chip-time">{{.Time}}</span>
+              <span class="cal-chip-text">{{.Label}}</span>
+            </a>
+          {{end}}
+        </div>
+      </section>
+    {{end}}
+  {{end}}
+</div>
 {{end}}

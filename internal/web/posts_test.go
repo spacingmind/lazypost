@@ -306,7 +306,7 @@ func TestTemplatesEscapeUserContent(t *testing.T) {
 		if strings.Contains(body, "<b>Chan</b>") {
 			t.Errorf("GET %s rendered unescaped channel name!", p)
 		}
-		if p != pages[3] && !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 			t.Errorf("GET %s missing escaped post text", p)
 		}
 	}
