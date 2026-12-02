@@ -26,6 +26,7 @@ Usage:
   lazypost token create <name>         create an API token (shown once)
   lazypost token list                  list API tokens
   lazypost token revoke <id>           revoke an API token
+  lazypost healthcheck                 probe /healthz (used by the Docker HEALTHCHECK)
   lazypost version                     print the version
 `
 
@@ -55,7 +56,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return nil
 	case "migrate":
 		return runMigrate(ctx, getenv, stdout)
-	case "serve", "admin", "token":
+	case "serve":
+		return runServe(ctx, getenv)
+	case "healthcheck":
+		return runHealthcheck(ctx, getenv, stdout)
+	case "token":
+		return runToken(ctx, args[1:], getenv, stdout)
+	case "admin":
 		return fmt.Errorf("%s: %w", args[0], errNotImplemented)
 	default:
 		_, _ = fmt.Fprint(stderr, usage)
