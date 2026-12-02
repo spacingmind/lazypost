@@ -89,6 +89,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .settings-events input { width: auto; }
 @media (max-width: 640px) {
   .queue-table th:first-child, .queue-table td:last-child { width: auto; }
+}
 
 /* composer, posts & calendar */
 .page-head { margin-bottom: var(--gap); }
