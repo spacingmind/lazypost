@@ -27,6 +27,8 @@ import (
 	"github.com/spacingmind/lazypost/internal/networks/x"
 	"github.com/spacingmind/lazypost/internal/scheduler"
 	"github.com/spacingmind/lazypost/internal/ssrf"
+	"github.com/spacingmind/lazypost/internal/web"
+	"github.com/spacingmind/lazypost/internal/web/auth"
 	"github.com/spacingmind/lazypost/internal/webhooks"
 )
 
@@ -39,6 +41,8 @@ type Options struct {
 	Registry *networks.Registry
 	// Version is reported by the MCP server.
 	Version string
+	// HashParams overrides the argon2id parameters (tests use cheap ones).
+	HashParams auth.HashParams
 	// Mount lets the web layer add routes to the root mux after the core
 	// routes (/healthz, /api/v1/, /mcp) are registered.
 	Mount func(mux *http.ServeMux, a *App)
@@ -53,6 +57,7 @@ type App struct {
 	Service   *core.Engine
 	Scheduler *scheduler.Scheduler
 	Webhooks  *webhooks.Dispatcher
+	Auth      *auth.Service
 	Registry  networks.Registry
 	Logger    *slog.Logger
 
@@ -104,20 +109,46 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*App, error) {
 		Now: opts.Now, Logger: logger,
 	})
 
+	a.Auth = auth.New(a.DB, cfg, auth.Options{HashParams: opts.HashParams, Logger: logger})
+	if err := a.Auth.BootstrapFromConfig(ctx); err != nil {
+		_ = a.Close()
+		return nil, err
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.Handle("/api/v1/", api.New(a.Service, api.Options{RateLimitPerMinute: api.DefaultRateLimitPerMinute, MaxUploadBytes: cfg.MaxUploadBytes, Logger: logger}))
 	mux.Handle("/mcp", mcp.New(a.Service, mcp.Options{BaseURL: cfg.BaseURL, ServerVersion: opts.Version, Logger: logger}))
+
+	handlers, err := auth.NewHandlers(a.Auth)
+	if err != nil {
+		_ = a.Close()
+		return nil, err
+	}
+	handlers.Mount(mux)
+	ui, err := web.New(web.Deps{
+		Service: a.Service, Store: a.Store, Box: a.Box, Cfg: cfg, Registry: a.Registry,
+		Auth: webAuth{a.Auth}, Logger: logger, Now: opts.Now,
+	})
+	if err != nil {
+		_ = a.Close()
+		return nil, err
+	}
+	mux.Handle("/", ui)
 	if opts.Mount != nil {
 		opts.Mount(mux, a)
-	} else {
-		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = w.Write([]byte("lazypost is running. API: /api/v1/openapi.json, MCP: /mcp\n"))
-		})
 	}
-	a.handler = mux
+	// Every response, including the API and MCP, carries the security headers.
+	a.handler = a.Auth.SecurityHeaders(mux)
 	return a, nil
+}
+
+// webAuth adapts the auth service to the web UI's Auth interface.
+type webAuth struct{ *auth.Service }
+
+func (webAuth) CSRFToken(r *http.Request) string {
+	sess, _ := auth.SessionFromContext(r.Context())
+	return sess.CSRFToken
 }
 
 // OpenService opens just the database and the core service (no scheduler, no
@@ -205,9 +236,10 @@ func (a *App) Run(ctx context.Context) error {
 		MaxHeaderBytes:    1 << 20,
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() { defer wg.Done(); _ = a.Scheduler.Run(ctx) }()
 	go func() { defer wg.Done(); a.Webhooks.Run(ctx) }()
+	go func() { defer wg.Done(); a.purgeSessions(ctx) }()
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -228,6 +260,24 @@ func (a *App) Run(ctx context.Context) error {
 		runErr = nil
 	}
 	return runErr
+}
+
+// purgeSessions removes expired browser sessions once an hour.
+func (a *App) purgeSessions(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := a.Auth.PurgeExpired(context.WithoutCancel(ctx)); err != nil {
+			a.Logger.Warn("session purge failed", "error", err)
+		} else if n > 0 {
+			a.Logger.Debug("expired sessions removed", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // Close releases the database.

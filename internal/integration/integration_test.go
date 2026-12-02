@@ -15,7 +15,9 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,9 +30,13 @@ import (
 	"github.com/spacingmind/lazypost/internal/domain"
 	"github.com/spacingmind/lazypost/internal/networks"
 	"github.com/spacingmind/lazypost/internal/networks/dryrun"
+	"github.com/spacingmind/lazypost/internal/web/auth"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// fastHash keeps argon2id cheap in tests (production uses the defaults).
+var fastHash = auth.HashParams{MemoryKiB: 64, Time: 1, Threads: 1, KeyLen: 32}
 
 type clock struct {
 	mu sync.Mutex
@@ -88,7 +94,7 @@ func newRigAt(t *testing.T, dbPath string, reg *networks.Registry, clk *clock) *
 	if clk == nil {
 		clk = &clock{t: time.Now().UTC().Truncate(time.Second)}
 	}
-	a, err := app.New(context.Background(), testConfig(t, dbPath, nil), app.Options{Logger: quiet, Now: clk.Now, Registry: reg})
+	a, err := app.New(context.Background(), testConfig(t, dbPath, nil), app.Options{Logger: quiet, Now: clk.Now, Registry: reg, HashParams: fastHash})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,6 +446,160 @@ func TestAPIAndMCPRequireToken(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("%s without a token: %d", path, resp.StatusCode)
+		}
+	}
+}
+
+// browser is a cookie-keeping HTTP client that does not follow redirects.
+func newBrowser(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// reply is a fully read HTTP response (the body is already closed).
+type reply struct {
+	StatusCode int
+	Header     http.Header
+	cookies    []*http.Cookie
+}
+
+func (r reply) Cookies() []*http.Cookie { return r.cookies }
+
+func browse(t *testing.T, c *http.Client, method, target string, form url.Values) (reply, string) {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, target, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header, cookies: resp.Cookies()}, string(b)
+}
+
+func hiddenValue(t *testing.T, html, name string) string {
+	t.Helper()
+	marker := `name="` + name + `" value="`
+	i := strings.Index(html, marker)
+	if i < 0 {
+		t.Fatalf("no hidden field %q in:\n%s", name, html)
+	}
+	rest := html[i+len(marker):]
+	return rest[:strings.Index(rest, `"`)]
+}
+
+// TestAC2FreshStartLogin: a fresh start with only LAZYPOST_MASTER_KEY and
+// LAZYPOST_ADMIN_PASSWORD serves the UI and the login works.
+func TestAC2FreshStartLogin(t *testing.T) {
+	r := newRig(t)
+	c := newBrowser(t)
+
+	// Anonymous visitors are sent to the login page.
+	resp, _ := browse(t, c, http.MethodGet, r.srv.URL+"/posts", nil)
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
+		t.Fatalf("anonymous /posts: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// The login page shows the form (the password came from the environment).
+	resp, page := browse(t, c, http.MethodGet, r.srv.URL+"/login", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(page, `name="password"`) {
+		t.Fatalf("login page: %d\n%s", resp.StatusCode, page)
+	}
+	csrf := hiddenValue(t, page, "login_csrf")
+
+	// A wrong password is rejected with the generic message.
+	resp, body := browse(t, c, http.MethodPost, r.srv.URL+"/login", url.Values{
+		"username": {"admin"}, "password": {"wrong password here"}, "login_csrf": {csrf},
+	})
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "invalid username or password") {
+		t.Fatalf("wrong password: %d %s", resp.StatusCode, body)
+	}
+
+	// The right one logs in and sets a hardened session cookie.
+	_, page = browse(t, c, http.MethodGet, r.srv.URL+"/login", nil)
+	csrf = hiddenValue(t, page, "login_csrf")
+	resp, _ = browse(t, c, http.MethodPost, r.srv.URL+"/login", url.Values{
+		"username": {"admin"}, "password": {"correct horse battery"}, "login_csrf": {csrf},
+	})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login: %d", resp.StatusCode)
+	}
+	var session *http.Cookie
+	for _, ck := range resp.Cookies() {
+		if ck.Name == auth.SessionCookieName {
+			session = ck
+		}
+	}
+	if session == nil || !session.HttpOnly || session.SameSite != http.SameSiteLaxMode || session.Value == "" {
+		t.Fatalf("session cookie: %+v", session)
+	}
+
+	// With the session the UI is served and carries a CSRF token for forms.
+	resp, ui := browse(t, c, http.MethodGet, r.srv.URL+"/posts", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(ui, "lazypost") || !strings.Contains(ui, `name="csrf-token"`) {
+		t.Fatalf("authenticated /posts: %d\n%s", resp.StatusCode, ui)
+	}
+
+	// Logging out needs the CSRF token, then the session is gone.
+	token := hiddenValue(t, ui, "csrf_token")
+	if resp, _ = browse(t, c, http.MethodPost, r.srv.URL+"/logout", url.Values{}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("logout without a CSRF token must be rejected, got %d", resp.StatusCode)
+	}
+	if resp, _ = browse(t, c, http.MethodPost, r.srv.URL+"/logout", url.Values{"csrf_token": {token}}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+	if resp, _ = browse(t, c, http.MethodGet, r.srv.URL+"/posts", nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("after logout /posts must redirect to login, got %d", resp.StatusCode)
+	}
+}
+
+// TestSetupNoticeWithoutAdminPassword: with no password configured the login
+// page shows only the setup notice, never a form.
+func TestSetupNoticeWithoutAdminPassword(t *testing.T) {
+	cfg := testConfig(t, filepath.Join(t.TempDir(), "x.db"), map[string]string{"LAZYPOST_ADMIN_PASSWORD": ""})
+	a, err := app.New(context.Background(), cfg, app.Options{Logger: quiet, HashParams: fastHash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	c := newBrowser(t)
+	resp, page := browse(t, c, http.MethodGet, srv.URL+"/login", nil)
+	if resp.StatusCode != http.StatusOK || strings.Contains(page, `name="password"`) || !strings.Contains(page, "LAZYPOST_ADMIN_PASSWORD") {
+		t.Fatalf("setup notice: %d\n%s", resp.StatusCode, page)
+	}
+	// And logging in is impossible.
+	resp, _ = browse(t, c, http.MethodPost, srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"anything at all"}})
+	if resp.StatusCode == http.StatusSeeOther {
+		t.Fatal("login must not succeed without a configured password")
+	}
+}
+
+// TestSecurityHeadersOnEveryResponse: UI, login, API and health all carry the
+// browser protections.
+func TestSecurityHeadersOnEveryResponse(t *testing.T) {
+	r := newRig(t)
+	c := newBrowser(t)
+	for _, path := range []string{"/login", "/healthz", "/api/v1/openapi.json", "/static/app.css", "/nope"} {
+		resp, _ := browse(t, c, http.MethodGet, r.srv.URL+path, nil)
+		if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("X-Frame-Options") != "DENY" ||
+			!strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'self'") {
+			t.Errorf("%s: missing security headers: %v", path, resp.Header)
 		}
 	}
 }
