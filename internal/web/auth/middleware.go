@@ -158,7 +158,7 @@ func (s *Service) CSRF(next http.Handler) http.Handler {
 			// or a multipart POST without the header could stream gigabytes
 			// into memory and temp files before any handler's own limit applies.
 			r.Body = http.MaxBytesReader(w, r.Body, s.csrfBodyLimit())
-			if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+			if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) { //nolint:gosec // r.Body is bounded by MaxBytesReader just above (see TestCSRFBoundsBodyWithoutHeader)
 				var tooBig *http.MaxBytesError
 				if errors.As(err, &tooBig) {
 					http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
