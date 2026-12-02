@@ -82,7 +82,7 @@ func newLoginCSRFCookie(cfg *config.Config, value string) *http.Cookie {
 }
 
 func clearLoginCSRFCookie(cfg *config.Config) *http.Cookie {
-	c := newLoginCSRFCookie(cfg, "")
+	c := newLoginCSRFCookie(cfg, "") //nolint:gosec // deletion cookie inherits the correctly configured flags
 	c.MaxAge = -1
 	c.Expires = time.Unix(1, 0).UTC()
 	return c
