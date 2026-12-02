@@ -166,3 +166,42 @@ func TestMigrationsKeepChildRows(t *testing.T) {
 		t.Fatalf("default review_required_for = %q %v", v, err)
 	}
 }
+
+func TestMigrateAgentCanApprove(t *testing.T) {
+	ctx, path := tempDB(t)
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	migs, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL DEFAULT (unixepoch()))`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migs {
+		if m.version > 4 {
+			break
+		}
+		if err := applyOne(ctx, d, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.ExecContext(ctx, `UPDATE settings SET value = 'true' WHERE key = 'mcp_can_approve'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Migrate(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err := d.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'agent_can_approve'`).Scan(&value); err != nil || value != "true" {
+		t.Fatalf("agent_can_approve = %q, err=%v, want true", value, err)
+	}
+	var oldRows int
+	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM settings WHERE key = 'mcp_can_approve'`).Scan(&oldRows); err != nil || oldRows != 0 {
+		t.Fatalf("old setting rows = %d, err=%v, want 0", oldRows, err)
+	}
+}

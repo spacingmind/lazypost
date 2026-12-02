@@ -16,7 +16,7 @@
 
 <section class="card">
   <h2>Review</h2>
-  <p class="hint">Posts that need review wait on the <a href="/review">Review</a> page until a human approves them. These settings are stored in the database.</p>
+  <p class="hint">Posts that need review wait on the <a href="/review">Review</a> page. These settings are stored in the database.</p>
   <form method="post" action="/settings/review">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <label for="review-required-for">Require review for</label>
@@ -25,12 +25,12 @@
       <option value="api"{{if eq .Data.ReviewRequiredFor "api"}} selected{{end}}>api: posts from the REST API and MCP (default)</option>
       <option value="all"{{if eq .Data.ReviewRequiredFor "all"}} selected{{end}}>all: every post, including the web UI</option>
     </select>
-    <label for="mcp-can-approve">MCP agents can approve posts</label>
-    <select id="mcp-can-approve" name="mcp_can_approve">
-      <option value="false"{{if not .Data.MCPCanApprove}} selected{{end}}>false: approve_post and reject_post are hidden (default)</option>
-      <option value="true"{{if .Data.MCPCanApprove}} selected{{end}}>true: agents may approve and reject posts</option>
+    <label for="agent-can-approve">Allow REST and MCP agents to approve and reject posts</label>
+    <select id="agent-can-approve" name="agent_can_approve">
+      <option value="false"{{if not .Data.AgentCanApprove}} selected{{end}}>false: review in the web UI only (default)</option>
+      <option value="true"{{if .Data.AgentCanApprove}} selected{{end}}>true: API tokens can approve and reject posts</option>
     </select>
-    <p class="hint">Leave this off so an agent cannot approve its own posts.</p>
+    <p class="hint">When off, the REST API refuses approval and rejection, and MCP hides both tools. Review posts while signed in to the web UI.</p>
     {{if .Data.ReviewError}}<p class="form-error" role="alert">{{.Data.ReviewError}}</p>{{end}}
     <p><button class="btn primary" type="submit">Save review settings</button></p>
   </form>

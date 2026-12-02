@@ -287,7 +287,7 @@
       "post": {
         "operationId": "approvePost",
         "summary": "Approve a post held in pending_review, keeping its requested mode and timing",
-        "description": "Only a post in pending_review can be approved. A queue post becomes queued again at its original slot; other posts become scheduled at their original scheduled_at. Emits post.approved and post.scheduled.",
+        "description": "Requires agent_can_approve to be true. Only a post in pending_review can be approved. A queue post becomes queued again at its original slot; other posts become scheduled at their original scheduled_at. Emits post.approved and post.scheduled.",
         "tags": ["posts"],
         "responses": {
           "200": {
@@ -295,6 +295,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/ApprovalRequiresHuman" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
@@ -309,7 +310,7 @@
       "post": {
         "operationId": "rejectPost",
         "summary": "Reject a post held in pending_review, releasing its queue slot",
-        "description": "Only a post in pending_review can be rejected. The body is optional; a note is stored on the post. Emits post.rejected.",
+        "description": "Requires agent_can_approve to be true. Only a post in pending_review can be rejected. The body is optional; a note is stored on the post. Emits post.rejected.",
         "tags": ["posts"],
         "requestBody": {
           "required": false,
@@ -330,6 +331,7 @@
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/ApprovalRequiresHuman" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
@@ -595,6 +597,20 @@
       "Unauthorized": {
         "description": "Missing, unknown or revoked bearer token",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "ApprovalRequiresHuman": {
+        "description": "Agent approval is disabled. Approve or reject the post in the web UI.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorEnvelope" },
+            "example": {
+              "error": {
+                "code": "approval_requires_human",
+                "message": "Approve or reject this post on the Review page in the web UI."
+              }
+            }
+          }
+        }
       },
       "NotFound": {
         "description": "Resource does not exist",

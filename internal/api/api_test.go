@@ -648,6 +648,12 @@ func TestAPIApproveAndReject(t *testing.T) {
 			created = in
 			return domain.Post{ID: 5, Status: domain.PostPendingReview, BaseText: in.Text}, nil
 		},
+		getSettingFn: func(_ context.Context, key string) (string, bool, error) {
+			if key == core.SettingAgentCanApprove {
+				return "true", true, nil
+			}
+			return "", false, nil
+		},
 		approvePostFn: func(_ context.Context, id int64) (domain.Post, error) {
 			if id == 99 {
 				return domain.Post{}, domain.ErrNotFound

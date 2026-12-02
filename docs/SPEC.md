@@ -151,11 +151,13 @@ Added after v0.1 shipped. Same constraints, security rules and test discipline a
   **Approve** (keeps the requested mode: schedule at its time, add to queue, or publish now), **Edit then approve**,
   **Reject** (with an optional note). Approve/reject are POST + CSRF protected and audited.
 - REST/MCP: create endpoints/tools return `pending_review` when the gate applies; add `approve_post` / `reject_post`
-  endpoints and MCP tools, but the MCP tools must be disabled by default (a setting `mcp_can_approve`, default false) so an
-  agent cannot approve its own posts. Tool descriptions must state that posts await human review.
+  endpoints and MCP tools. When `agent_can_approve` is false (the default), only the signed-in web UI can approve or reject
+  posts. REST returns HTTP 403 with `approval_requires_human` and MCP hides both tools. Tool descriptions must state that
+  posts await human review.
 - Webhooks: `post.pending_review`, `post.approved`, `post.rejected`.
 - Tests: gate applies per setting and source; scheduler never publishes `pending_review`; approve keeps mode and timing;
-  MCP cannot approve when `mcp_can_approve=false`; CSRF on approve/reject; end-to-end: MCP create → pending → web approve →
+  REST and MCP cannot approve or reject when `agent_can_approve=false`; CSRF on approve/reject;
+  end-to-end: MCP create → pending → web approve →
   dry-run publish exactly once.
 
 ### Acceptance criteria (v0.1.1)

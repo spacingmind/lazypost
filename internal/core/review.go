@@ -9,11 +9,11 @@ import (
 )
 
 // Setting keys stored in the settings table. review_required_for decides which
-// sources need a human approval; mcp_can_approve allows MCP agents to approve
-// their own posts (off by default).
+// sources need human approval. agent_can_approve allows REST and MCP callers
+// to approve and reject held posts (off by default).
 const (
 	SettingReviewRequiredFor = "review_required_for"
-	SettingMCPCanApprove     = "mcp_can_approve"
+	SettingAgentCanApprove   = "agent_can_approve"
 )
 
 // Values of review_required_for.
@@ -50,6 +50,13 @@ func (s *Engine) reviewRequired(ctx context.Context, tx *db.Store, source string
 	}
 }
 
+// AgentCanApprove reports whether REST and MCP callers can review held posts.
+// A missing or malformed setting leaves agent approval disabled.
+func AgentCanApprove(ctx context.Context, settings ReviewSettings) (bool, error) {
+	value, found, err := settings.GetSetting(ctx, SettingAgentCanApprove)
+	return err == nil && found && value == "true", err
+}
+
 // GetSetting returns a stored setting. found is false for an unknown key.
 func (s *Engine) GetSetting(ctx context.Context, key string) (string, bool, error) {
 	return s.store.GetSetting(ctx, key)
@@ -63,9 +70,9 @@ func (s *Engine) SetSetting(ctx context.Context, key, value string) error {
 		if value != ReviewNone && value != ReviewAPI && value != ReviewAll {
 			return domain.NewValidationError("value", "review_required_for must be none, api or all")
 		}
-	case SettingMCPCanApprove:
+	case SettingAgentCanApprove:
 		if value != "true" && value != "false" {
-			return domain.NewValidationError("value", "mcp_can_approve must be true or false")
+			return domain.NewValidationError("value", "agent_can_approve must be true or false")
 		}
 	}
 	return s.store.SetSetting(ctx, key, value)

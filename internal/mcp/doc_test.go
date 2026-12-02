@@ -49,15 +49,15 @@ func TestMCPToolListDocMatches(t *testing.T) {
 
 	// The approval tools are conditional, and the default tool list agrees.
 	for _, name := range []string{"approve_post", "reject_post"} {
-		if !strings.Contains(documented[name], "mcp_can_approve") {
-			t.Errorf("the %s row must say it needs mcp_can_approve", name)
+		if !strings.Contains(documented[name], "agent_can_approve") {
+			t.Errorf("the %s row must say it needs agent_can_approve", name)
 		}
 		if !isApprovalTool(name) {
 			t.Errorf("%s is documented as conditional but is not an approval tool", name)
 		}
 		for _, tool := range toolsFor(false) {
 			if tool.Name == name {
-				t.Errorf("%s is listed while mcp_can_approve is false", name)
+				t.Errorf("%s is listed while agent_can_approve is false", name)
 			}
 		}
 	}
@@ -70,7 +70,7 @@ func TestMCPToolListDocMatches(t *testing.T) {
 			t.Errorf("docs/mcp.md must not claim %q", banned)
 		}
 	}
-	for _, want := range []string{"per_channel_reply_control", "500 characters", "pending_review", "human review", "mcp_can_approve"} {
+	for _, want := range []string{"per_channel_reply_control", "500 characters", "pending_review", "human review", "agent_can_approve"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("docs/mcp.md does not mention %q", want)
 		}

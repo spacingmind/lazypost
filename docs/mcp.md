@@ -62,16 +62,16 @@ The server implements JSON-RPC 2.0 (`initialize`, `tools/list`, `tools/call`, `p
 | `get_queue` | List a channel's weekly slots (weekday 0 = Sunday, `HH:MM` local time). |
 | `set_queue` | Replace all weekly slots of a channel; an empty list clears the queue. |
 | `list_labels` | List labels that can be attached to posts. |
-| `approve_post` | Approve a post in `pending_review`, keeping its requested mode and time. **Listed only when `mcp_can_approve` is true.** |
-| `reject_post` | Reject a post in `pending_review` and release its queue slot; optional `note`. **Listed only when `mcp_can_approve` is true.** |
+| `approve_post` | Approve a post in `pending_review`, keeping its requested mode and time. **Listed only when `agent_can_approve` is true.** |
+| `reject_post` | Reject a post in `pending_review` and release its queue slot; optional `note`. **Listed only when `agent_can_approve` is true.** |
 
 ### Human review
 
 By default (setting `review_required_for` = `api`) posts created or scheduled through MCP **wait for human review**: `create_post` still saves a draft, but `schedule_post` and `add_to_queue` (and `update_post` when it puts a post on the schedule) return the post with status `pending_review`, and nothing is published until a person approves it on the web UI's **Review** page. The tool descriptions say so, and an agent should report `pending_review` to its user instead of retrying. A held post keeps the time or queue slot it asked for; if the review is rejected, the slot is released.
 
-`approve_post` and `reject_post` exist so a trusted agent can review other agents' work, but **they are not in `tools/list` unless the `mcp_can_approve` setting is `true`**, and calling them while it is off fails as an unknown tool. The default is `false`, so an agent cannot approve its own posts. Both settings live in the web UI under **Settings → Review** (they are stored in the database, not environment variables). With `review_required_for` set to `none`, MCP posts are scheduled as soon as they are created.
+`approve_post` and `reject_post` exist so a trusted agent can review other agents' work, but **they are not in `tools/list` unless the `agent_can_approve` setting is `true`**, and calling them while it is off fails as an unknown tool. The default is `false`. While it is off, the REST approve and reject endpoints also return HTTP 403 with the error code `approval_requires_human`. Approve or reject posts on the **Review** page while signed in to the web UI. Both settings live in the web UI under **Settings → Review** (they are stored in the database, not environment variables). With `review_required_for` set to `none`, MCP posts are scheduled as soon as they are created.
 
-Two more rules of the gate. First, **editing the text, channels or media of a post that is already scheduled or queued (including one you approved) through the REST API or MCP sends it back to `pending_review`**, keeping its time or queue slot, so an agent cannot swap in unreviewed content after approval. Second, a limit to know about: `mcp_can_approve` only controls which tools MCP offers. The REST routes `POST /api/v1/posts/{id}/approve` and `/reject` accept any valid API token, and MCP and REST share the same tokens, so an agent that also knows its token can call them over HTTP. If agents hold your tokens, treat them as able to approve; keep tokens meant for agents separate from any you use for human approval and revoke them in Settings if in doubt (per-token scopes are planned).
+**Editing the text, channels or media of a post that is already scheduled or queued (including one you approved) through the REST API or MCP sends it back to `pending_review`**, keeping its time or queue slot, so an agent cannot swap in unreviewed content after approval.
 
 ### Threads arguments
 

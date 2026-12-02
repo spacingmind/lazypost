@@ -273,20 +273,19 @@ func allTools() []toolDef {
 	}
 }
 
-// approvalTools are advertised only when the mcp_can_approve setting is true:
-// an agent must not be able to approve its own posts by default.
+// approvalTools are advertised only when the agent_can_approve setting is true.
 func approvalTools() []toolDef {
 	return []toolDef{
 		{
 			Name:        "approve_post",
-			Description: withLimits("Approve a post in pending_review, keeping the mode and timing originally requested. Only a human-enabled server offers this tool."),
+			Description: withLimits("Approve a post in pending_review, keeping the mode and timing originally requested. Available only when agent_can_approve is true. By default, a human reviews held posts in the web UI."),
 			InputSchema: jsonObject(map[string]any{
 				"post_id": propPostID(),
 			}, "post_id"),
 		},
 		{
 			Name:        "reject_post",
-			Description: withLimits("Reject a post in pending_review and release the queue slot it held. An optional note is stored on the post."),
+			Description: withLimits("Reject a post in pending_review and release the queue slot it held. An optional note is stored on the post. Available only when agent_can_approve is true. By default, a human reviews held posts in the web UI."),
 			InputSchema: jsonObject(map[string]any{
 				"post_id": propPostID(),
 				"note":    propString("Optional reviewer note."),
@@ -317,8 +316,8 @@ func isKnownTool(name string) bool {
 // canApprove reads the per-server setting that allows MCP agents to approve
 // posts. Any read failure leaves the tools disabled (fail closed).
 func (h *handler) canApprove(ctx context.Context) bool {
-	value, found, err := h.svc.GetSetting(ctx, core.SettingMCPCanApprove)
-	return err == nil && found && value == "true"
+	allowed, _ := core.AgentCanApprove(ctx, h.svc)
+	return allowed
 }
 
 // callTool decodes arguments, invokes the service and returns the structured
