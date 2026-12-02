@@ -13,7 +13,7 @@ import (
 func TestDryRunPublisher(t *testing.T) {
 	reg := Registry(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	seen := map[string]bool{}
-	for _, n := range []domain.Network{domain.NetworkX, domain.NetworkFacebookPage, domain.NetworkInstagram} {
+	for _, n := range []domain.Network{domain.NetworkX, domain.NetworkFacebookPage, domain.NetworkInstagram, domain.NetworkThreads} {
 		pub, err := reg.Publisher(n)
 		if err != nil {
 			t.Fatalf("%s: %v", n, err)
