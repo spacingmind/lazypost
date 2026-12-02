@@ -1,0 +1,780 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "lazypost REST API",
+    "version": "0.1.0",
+    "description": "Self-hosted social media scheduler API. Authenticate with a bearer token created in the UI or CLI. IDs are JSON numbers, timestamps are ISO-8601 UTC. Network limits are enforced when a post is created: X allows 280 weighted characters (URLs count as 23) and up to 4 images; Instagram captions are limited to 2200 characters and require 1-10 images; Facebook Pages allow up to 63206 characters. Validation problems return HTTP 422 with per-field messages."
+  },
+  "servers": [
+    { "url": "/" }
+  ],
+  "security": [
+    { "bearerAuth": [] }
+  ],
+  "paths": {
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPIDocument",
+        "summary": "This document",
+        "security": [],
+        "responses": {
+          "200": { "description": "OpenAPI 3.1 document" }
+        }
+      }
+    },
+    "/api/v1/channels": {
+      "get": {
+        "operationId": "listChannels",
+        "summary": "List connected channels",
+        "tags": ["channels"],
+        "responses": {
+          "200": {
+            "description": "Connected channels",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Channel" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/channels/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "get": {
+        "operationId": "getChannel",
+        "summary": "Get one channel",
+        "tags": ["channels"],
+        "responses": {
+          "200": {
+            "description": "Channel",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Channel" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/queue": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "get": {
+        "operationId": "getQueue",
+        "summary": "Get a channel's weekly queue slots",
+        "tags": ["queue"],
+        "responses": {
+          "200": {
+            "description": "Queue slots",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Queue" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "put": {
+        "operationId": "setQueue",
+        "summary": "Replace a channel's weekly queue slots",
+        "tags": ["queue"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Queue" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved queue slots",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Queue" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/channels/{id}/queue/next": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "get": {
+        "operationId": "getNextSlot",
+        "summary": "Get the next free queue slot",
+        "tags": ["queue"],
+        "responses": {
+          "200": {
+            "description": "Next free slot",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NextSlot" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts": {
+      "post": {
+        "operationId": "createPost",
+        "summary": "Create a post (draft, now, schedule or queue)",
+        "tags": ["posts"],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Same value as idempotency_key; repeating a key returns the existing post.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatePostRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Created post",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "/api/v1/posts/{id}" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "get": {
+        "operationId": "listPosts",
+        "summary": "List posts with filters and cursor pagination",
+        "tags": ["posts"],
+        "parameters": [
+          { "name": "status", "in": "query", "description": "Repeatable or comma separated: draft, scheduled, queued, publishing, published, partially_failed, failed, canceled.", "schema": { "type": "string" } },
+          { "name": "channel_id", "in": "query", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "label_id", "in": "query", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "from", "in": "query", "description": "RFC3339 lower bound on scheduled_at.", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "to", "in": "query", "description": "RFC3339 upper bound on scheduled_at.", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "limit", "in": "query", "description": "Default 50, maximum 200.", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } },
+          { "name": "cursor", "in": "query", "description": "Opaque cursor from a previous page.", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of posts",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PostsPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "get": {
+        "operationId": "getPost",
+        "summary": "Get one post",
+        "tags": ["posts"],
+        "responses": {
+          "200": {
+            "description": "Post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "patch": {
+        "operationId": "updatePost",
+        "summary": "Update a post that has not been published",
+        "tags": ["posts"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdatePostRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "operationId": "deletePost",
+        "summary": "Delete a post",
+        "tags": ["posts"],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/cancel": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "post": {
+        "operationId": "cancelPost",
+        "summary": "Cancel all not-yet-published targets of a post",
+        "tags": ["posts"],
+        "responses": {
+          "200": {
+            "description": "Updated post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/retry": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "post": {
+        "operationId": "retryPost",
+        "summary": "Re-queue failed targets for immediate retry",
+        "tags": ["posts"],
+        "responses": {
+          "200": {
+            "description": "Updated post",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Post" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/media": {
+      "post": {
+        "operationId": "uploadMedia",
+        "summary": "Upload an image as multipart/form-data",
+        "tags": ["media"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": { "file": { "type": "string", "format": "binary" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Stored media",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "/api/v1/media/{id}" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Media" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/media/import": {
+      "post": {
+        "operationId": "importMedia",
+        "summary": "Import an image by URL through the SSRF-safe fetcher",
+        "tags": ["media"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaImportRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Stored media",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "/api/v1/media/{id}" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Media" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/media/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "get": {
+        "operationId": "getMedia",
+        "summary": "Get media metadata",
+        "tags": ["media"],
+        "responses": {
+          "200": {
+            "description": "Media metadata",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Media" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/labels": {
+      "get": {
+        "operationId": "listLabels",
+        "summary": "List labels",
+        "tags": ["labels"],
+        "responses": {
+          "200": {
+            "description": "Labels",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Label" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "createLabel",
+        "summary": "Create a label",
+        "tags": ["labels"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LabelRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Created label",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "/api/v1/labels/{id}" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Label" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/labels/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "patch": {
+        "operationId": "updateLabel",
+        "summary": "Update a label",
+        "tags": ["labels"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LabelRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated label",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Label" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteLabel",
+        "summary": "Delete a label",
+        "tags": ["labels"],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/webhooks": {
+      "get": {
+        "operationId": "listWebhooks",
+        "summary": "List webhooks (secrets are never returned)",
+        "tags": ["webhooks"],
+        "responses": {
+          "200": {
+            "description": "Webhooks",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Webhook" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "operationId": "createWebhook",
+        "summary": "Create a webhook; the secret is returned only in this response",
+        "tags": ["webhooks"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookCreateRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Created webhook including its plaintext secret",
+            "headers": {
+              "Location": { "schema": { "type": "string" }, "description": "/api/v1/webhooks/{id}" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookWithSecret" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/webhooks/{id}": {
+      "parameters": [
+        { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "int64" } }
+      ],
+      "patch": {
+        "operationId": "updateWebhook",
+        "summary": "Update a webhook",
+        "tags": ["webhooks"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookUpdateRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated webhook",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Webhook" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWebhook",
+        "summary": "Delete a webhook",
+        "tags": ["webhooks"],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "lzp_..."
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed JSON or parameters",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Unauthorized": {
+        "description": "Missing, unknown or revoked bearer token",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "NotFound": {
+        "description": "Resource does not exist",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Conflict": {
+        "description": "The resource state does not allow this operation",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "PayloadTooLarge": {
+        "description": "Request body exceeds the configured limit",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "UnprocessableEntity": {
+        "description": "Validation failed; fields maps field paths to messages",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "TooManyRequests": {
+        "description": "Per-token rate limit exceeded; Retry-After says when to retry",
+        "headers": {
+          "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds until the next request is allowed" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Internal": {
+        "description": "Unexpected server error (details are logged, not returned)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "examples": ["bad_request", "unauthorized", "not_found", "conflict", "validation_failed", "rate_limited", "internal"] },
+          "message": { "type": "string" },
+          "fields": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Field path to message, present on validation_failed"
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": { "$ref": "#/components/schemas/Error" } }
+      },
+      "Channel": {
+        "type": "object",
+        "required": ["id", "network", "display_name", "handle", "external_id", "avatar_url", "status", "timezone", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "network": { "type": "string", "enum": ["x", "facebook_page", "instagram"] },
+          "display_name": { "type": "string" },
+          "handle": { "type": "string" },
+          "external_id": { "type": "string" },
+          "avatar_url": { "type": "string" },
+          "status": { "type": "string", "enum": ["connected", "needs_reauth", "disconnected"] },
+          "timezone": { "type": "string" },
+          "token_expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "TargetInput": {
+        "type": "object",
+        "required": ["channel_id"],
+        "properties": {
+          "channel_id": { "type": "integer", "format": "int64" },
+          "text": { "type": ["string", "null"], "description": "Per-channel override; null uses the base text" }
+        }
+      },
+      "CreatePostRequest": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string", "description": "Base text. Network limits are validated per target: X 280 weighted characters, Instagram 2200, Facebook Page 63206." },
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/TargetInput" } },
+          "media_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
+          "label_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
+          "mode": { "type": "string", "enum": ["draft", "now", "schedule", "queue"], "default": "draft" },
+          "scheduled_at": { "type": ["string", "null"], "format": "date-time", "description": "Required for mode=schedule" },
+          "idempotency_key": { "type": "string", "description": "Optional; repeating a key returns the existing post. The Idempotency-Key header is honoured too." }
+        }
+      },
+      "UpdatePostRequest": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/TargetInput" } },
+          "media_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
+          "label_ids": { "type": "array", "items": { "type": "integer", "format": "int64" } },
+          "mode": { "type": "string", "enum": ["draft", "now", "schedule", "queue"] },
+          "scheduled_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "Target": {
+        "type": "object",
+        "required": ["id", "channel_id", "text", "status", "external_id", "external_url", "attempts", "last_error"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "channel_id": { "type": "integer", "format": "int64" },
+          "text": { "type": "string", "description": "Effective text for this channel (override or base text)" },
+          "status": { "type": "string", "enum": ["pending", "scheduled", "publishing", "published", "failed", "canceled"] },
+          "external_id": { "type": "string" },
+          "external_url": { "type": "string" },
+          "attempts": { "type": "integer" },
+          "last_error": { "type": "string" },
+          "published_at": { "type": ["string", "null"], "format": "date-time" },
+          "next_attempt_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "Media": {
+        "type": "object",
+        "required": ["id", "mime", "size", "width", "height", "checksum"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "original_name": { "type": "string" },
+          "mime": { "type": "string" },
+          "size": { "type": "integer", "format": "int64" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "checksum": { "type": "string" },
+          "source_url": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Label": {
+        "type": "object",
+        "required": ["id", "name", "color"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "name": { "type": "string" },
+          "color": { "type": "string" }
+        }
+      },
+      "LabelRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "color": { "type": "string" }
+        }
+      },
+      "Post": {
+        "type": "object",
+        "required": ["id", "status", "text", "targets", "media", "labels", "created_at", "updated_at"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "status": { "type": "string", "enum": ["draft", "scheduled", "queued", "publishing", "published", "partially_failed", "failed", "canceled"] },
+          "text": { "type": "string" },
+          "scheduled_at": { "type": ["string", "null"], "format": "date-time" },
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/Target" } },
+          "media": { "type": "array", "items": { "$ref": "#/components/schemas/Media" } },
+          "labels": { "type": "array", "items": { "$ref": "#/components/schemas/Label" } },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "PostsPage": {
+        "type": "object",
+        "required": ["posts", "next_cursor"],
+        "properties": {
+          "posts": { "type": "array", "items": { "$ref": "#/components/schemas/Post" } },
+          "next_cursor": { "type": "string", "description": "Empty on the last page" }
+        }
+      },
+      "QueueSlot": {
+        "type": "object",
+        "required": ["weekday", "time"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "weekday": { "type": "integer", "minimum": 0, "maximum": 6, "description": "0 = Sunday" },
+          "time": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "Local time in the channel timezone, HH:MM (24h)" }
+        }
+      },
+      "Queue": {
+        "type": "object",
+        "required": ["slots"],
+        "properties": {
+          "slots": { "type": "array", "items": { "$ref": "#/components/schemas/QueueSlot" } }
+        }
+      },
+      "NextSlot": {
+        "type": "object",
+        "required": ["next_at"],
+        "properties": {
+          "next_at": { "type": "string", "format": "date-time", "description": "UTC instant of the next free slot" }
+        }
+      },
+      "MediaImportRequest": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "url": { "type": "string", "format": "uri", "description": "Public http(s) image URL; fetched through the SSRF guard" }
+        }
+      },
+      "Webhook": {
+        "type": "object",
+        "required": ["id", "url", "events", "active", "created_at"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "url": { "type": "string", "format": "uri" },
+          "events": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["post.created", "post.scheduled", "post.published", "post.failed", "post.deleted"] },
+            "description": "Empty means all events"
+          },
+          "active": { "type": "boolean" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "WebhookWithSecret": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Webhook" },
+          {
+            "type": "object",
+            "properties": { "secret": { "type": "string", "description": "Plaintext signing secret, shown only on creation" } }
+          }
+        ]
+      },
+      "WebhookCreateRequest": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "events": { "type": "array", "items": { "type": "string" } },
+          "secret": { "type": "string", "description": "Optional; generated when empty" }
+        }
+      },
+      "WebhookUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "events": { "type": "array", "items": { "type": "string" } },
+          "active": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}
